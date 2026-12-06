@@ -26,7 +26,7 @@ PARTS_POLICY = (
     "着せ替えや部位分けが必要な場合のみ任意 ON で実行し、分割境界は mesh-repair-completion.md の溶接/重ね代＋5関節曲げ空洞監査を必ず実施する。"
     "任意追加画像（必要時のみ）：『衣装付きの体（首から下）』『髪なしの頭』『素体』『飾りシート』は分けたい部位があるときのみ追加作成。"
     "上限・残高が不足する場合のみ、勝手に省かず request_user_confirmation で相談する。"
-    "Kanzashi：1 つながりの生成髪を毛束分け・曲げ・毛束ごと UV（kanzashi_uv_lock）にする任意アドオン（hair-workflow.md、頭と髪分離後〜再テクスチャ前）。毛束 UV 付き髪への再テクスチャ時は Smart UV 禁止。"
+    "Kanzashi：1 つながりの生成髪を毛束分け・曲げ・毛束ごと UV（kanzashi_uv_lock）にする任意アドオン（hair-workflow.md、頭と髪分離後〜再テクスチャ前）。本アプリに同梱（addons/kanzashi/：アドオン ZIP と kanzashi_run.py・kanzashi_guard.py。依頼の kanzashi 欄に場所）。毛束 UV 付き髪への再テクスチャ時は Smart UV 禁止。"
     "新ツール優先利用：オートリグ受領に lida_rig_return.py、ポーズ伸びに lida_pose_stretch.py、揺れ物構築に lida_spring_build.py、再テクスチャ往復に lida_retexture_kit.py（tripo-retexture.md）を優先利用すること。"
 )
 

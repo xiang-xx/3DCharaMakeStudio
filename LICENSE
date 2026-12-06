@@ -15,7 +15,8 @@ LICENSE）を基本とし、第 3 条の 2（組み込みの事前相談）を�
 同梱物のうち、次はそれぞれの条件が優先されます。
   - skills/ 以下（3DCharaMakeSkills-Lida）：同フォルダの LICENSE・NOTICE と、
     補助スクリプトの GPL-3.0-or-later
-  - 参照モデル（Fighter-Reference-r1.vrm 等）：同じフォルダの MODEL-TERMS
+  - 参照モデル（Fighter-Reference-r1.vrm・Elyse-Reference-r1.blend）：同じフォルダの MODEL-TERMS
+  - addons/kanzashi/（Kanzashi）：GPL-3.0（addons/kanzashi/scripts/LICENSE）
   - motions/ の M で始まるモーション：非商用のみ（motions/README.md）
 
 2. 制作成果物

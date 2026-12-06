@@ -23,7 +23,11 @@
 2. **参照モデル（ファイター r1）について**
    - 動作確認用のサンプルとして、ファイター参照モデル本体 `skills/lida-avatar-workflow/assets/model-reference/fighter/Fighter-Reference-r1.vrm`（VRM 1.0）を同梱しています。ブリッジは初回起動時、作業フォルダ（`data/workspace/`）が空のときだけ、これを `02_model_final/` へ写します。
    - 参照モデル本体には専用条件（同じフォルダの `MODEL-TERMS.md`）が適用され、本アプリの LICENSE の再配布許諾には含みません。モデル本体の再配布・改変による販売、およびモデルを含む一式 ZIP の利用者による再配布は禁止です。
-   - チャイナ和服新キャラ r35・エリースの参照モデルは同梱していません（必要なら `3DCharaMakeSkills-Lida` のリリースから取得）。
+   - エリースの参照モデル（`assets/model-reference/elyse/Elyse-Reference-r1.blend`、フェイシャルリグ付きの Blend、Skills のリリース `model-reference-elyse-r1` と同じファイル）も同梱しています。条件は同じフォルダの `MODEL-TERMS.md` です。
+   - チャイナ和服新キャラ r35 の参照モデルは同梱していません（必要なら `3DCharaMakeSkills-Lida` のリリースから取得）。
+
+2 の 3. **Kanzashi（`addons/kanzashi/`）について**
+   - Lida 作の Blender アドオン Kanzashi 0.4.2（配布元 https://github.com/Lida-V/Kanzashi ）のアドオン ZIP とスクリプトを、著作者 Lida 自身が同梱しています。**GPL-3.0**（`addons/kanzashi/scripts/LICENSE`）に従い、本アプリの LICENSE は上乗せしません。
 
 2 の 2. **同梱モーション（`motions/`）について**
    - K001〜K004（NVIDIA Kimodo で生成、モデルは NVIDIA Open Model License）、P001〜P005・S001〜S005・剣の形（本アプリ用に作成）は、本アプリの LICENSE に従います。

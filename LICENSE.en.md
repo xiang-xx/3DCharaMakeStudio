@@ -16,7 +16,8 @@ These terms apply to the HTML, code, bridge, documents, diagrams, instructions, 
 Among the bundled items, the following terms take precedence:
 
 - Everything under `skills/` (3DCharaMakeSkills-Lida): the LICENSE and NOTICE in that folder, and GPL-3.0-or-later for the helper scripts
-- Reference models (such as `Fighter-Reference-r1.vrm`): the MODEL-TERMS in the same folder
+- Reference models (`Fighter-Reference-r1.vrm`, `Elyse-Reference-r1.blend`): the MODEL-TERMS in the same folder
+- `addons/kanzashi/` (Kanzashi): GPL-3.0 (`addons/kanzashi/scripts/LICENSE`)
 - Motions in `motions/` whose IDs start with M: non-commercial only (`motions/README.md`)
 
 ## 2. Production outputs

@@ -17,7 +17,7 @@ Starting the app, the 10 steps and sending requests to an agent, hair fixes with
 
 ## Features
 
-- **Everything in one download**: bundles the skill from [3DCharaMakeSkills-Lida](https://github.com/Lida-V/3DCharaMakeSkills-Lida) 1.16.0, the Fighter reference model (VRM 1.0), and 28 motions plus a sword for preview playback. Agent connection and the 3D view work right after downloading.
+- **Everything in one download**: bundles the skill from [3DCharaMakeSkills-Lida](https://github.com/Lida-V/3DCharaMakeSkills-Lida) 1.16.0, two reference models (Fighter VRM 1.0 and an Elyse Blend with a facial rig), the Kanzashi 0.4.2 hair-strand add-on, and 28 motions plus a sword for preview playback. Agent connection and the 3D view work right after downloading.
 - **Runs from a single HTML file**: double-click `3DCharaMakeStudio.html`. Planning, checklists, and request text need no installation.
 - **A guide for all 10 steps**: each step has its tasks, inspection checklist, and request text. Steps can be worked on independently, one inspection unit at a time.
 - **Send requests with a button**: with the local bridge / MCP connected, the "send this step to the agent" button sends the request directly, and progress, inspection images, and models come back to the app.
@@ -67,7 +67,7 @@ Agents without MCP can use the same features with `python bridge/chara_bridge.py
 | Planning, checklists, copying request text | A recent web browser |
 | Agent connection (bridge / MCP) | Python 3.9 or later (standard library only) and an agent such as Claude Code or Codex |
 | Image and 3D generation, fixes in Blender | [Blender](https://www.blender.org/), TripoMCP (3D), the [Tripo InfHeartOS](https://infheart.tripo3d.ai/en/index.html) add-on (images), a Tripo account and credits |
-| Hair strand splitting (optional) | [Kanzashi](https://github.com/Lida-V/Kanzashi) (a Blender add-on by Lida, distributed separately) |
+| Hair strand splitting (optional) | [Kanzashi](https://github.com/Lida-V/Kanzashi) 0.4.2, bundled in [addons/kanzashi/](addons/kanzashi/README.md) (just install it in Blender) |
 
 ## The 10 steps
 
@@ -99,6 +99,7 @@ The "🧊 3Dビュー（現在時点）" (3D view) tab lists `.glb` / `.vrm` fil
 - **Motions and poses**: walk, stand, gestures, dance, jumps, sword dance, martial arts, and five signature poses. Feet are pinned to the floor during contact, and the legs are re-solved so they do not slide on models with different proportions.
 - **Sword**: the sword-dance clips (guard, vertical cut, double diagonal cut, horizontal sweep, thrust) play with a sword in hand, with the left hand on the hilt during two-handed grips. The "⚔ 剣" button at the top right adds or removes the sword in other motions.
 - **Bundled sample**: the first time the bridge starts, it places the bundled Fighter reference model (`Fighter-Reference-r1.vrm`, VRM 1.0) in the workspace (`data/workspace/02_model_final/`) so you can try things right away. It does not do this when the workspace already has a model or when you set your own workspace (redistribution and sale of modified versions of the model are prohibited; see [MODEL-TERMS](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.en.md)).
+- **Reference models for the agent**: besides the Fighter VRM, the editable Elyse Blend (`skills/lida-avatar-workflow/assets/model-reference/elyse/Elyse-Reference-r1.blend`, Blender 5.3, 109 bones, 138 face shape keys, 1,334 drivers) is bundled so the agent can study how the facial rig and expressions are built. It does not appear in the 3D view ([README](skills/lida-avatar-workflow/assets/model-reference/elyse/README.en.md)).
 
 The 28 motions and the sword shape are bundled in [motions/](motions/README.md) (`motion_library_dir` in `data/settings.json` takes precedence if set). **The 14 motions whose IDs start with M are non-commercial only** because of the terms of the tools used to extract them (the 14 K/P/S motions and the sword may be used commercially). They are rebuilt with `bridge/convert_motions.py` (source data → JSON), `bridge/pose_motions.py` (signature poses), and `bridge/sword_motions.py` (sword motions and shape).
 
@@ -171,6 +172,8 @@ These terms do not grant permission for character designs, 3D models, third-part
 |---|---|
 | `skills/lida-avatar-workflow/` (3DCharaMakeSkills-Lida 1.16.0) | The Skills [LICENSE](skills/lida-avatar-workflow/LICENSE.en.md) (Lida Attribution License 1.0); some helper scripts inside are GPL-3.0-or-later ([NOTICE](skills/lida-avatar-workflow/NOTICE.en.md)) |
 | Fighter reference model (`Fighter-Reference-r1.vrm`) | [Model-specific terms](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.en.md); redistribution of the model itself and sale of modified versions are prohibited |
+| Elyse reference model (`Elyse-Reference-r1.blend`) | [Model-specific terms](skills/lida-avatar-workflow/assets/model-reference/elyse/MODEL-TERMS.en.md); redistribution of the model itself and sale of modified versions are prohibited |
+| `addons/kanzashi/` (Kanzashi 0.4.2) | **GPL-3.0** ([LICENSE](addons/kanzashi/scripts/LICENSE)); the app's LICENSE does not apply on top of it |
 | The 14 motions in `motions/` whose IDs start with M | **Non-commercial only** ([motions/README.md](motions/README.md)) |
 
 ## Credits

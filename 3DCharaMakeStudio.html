@@ -4264,7 +4264,8 @@ async function pollState() {
     const sb = document.getElementById("skillBadge");
     if (st.skills && st.skills.found) {
       sb.className = "badge ok";
-      sb.textContent = `スキル済（${st.skills.tools.length}本${st.skills.has_reference_vrm ? "・参照モデル" : ""}${st.skills.bundled ? "・同梱" : ""}）`;
+      const nRef = (st.skills.reference_models || []).length;
+      sb.textContent = `スキル済（${st.skills.tools.length}本${nRef ? "・参照モデル" + nRef + "体" : ""}${st.kanzashi && st.kanzashi.found ? "・Kanzashi" : ""}${st.skills.bundled ? "・同梱" : ""}）`;
     } else {
       sb.className = "badge warn";
       sb.textContent = "スキル未検出";

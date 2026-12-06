@@ -76,6 +76,7 @@ class Handler(BaseHTTPRequestHandler):
                     "credits": _CB.load_credits(),
                     "secrets": _CB.secrets_status(),
                     "skills": _CB.detect_skills(),
+                    "kanzashi": _CB.detect_kanzashi(),
                     "project_updated_at": _CB.project_updated_at(),
                     "requests": [_CB.public(r) for r in _CB.all_reqs()[:15]],
                 },

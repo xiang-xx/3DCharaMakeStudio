@@ -166,6 +166,29 @@ def detect_skills():
     return {"found": False, "path": None, "skill_md": None, "tools": [], "has_reference_vrm": False}
 
 
+def detect_kanzashi():
+    """同梱（または設定）の Kanzashi アドオン ZIP とスクリプトを探す（読むだけ）"""
+    cands = []
+    if _settings().get("kanzashi_dir"):
+        cands.append(Path(_settings()["kanzashi_dir"]))
+    cands.append(ROOT / "addons" / "kanzashi")
+    for p in cands:
+        zips = sorted(p.glob("Kanzashi-addon-*.zip")) if p.is_dir() else []
+        scripts = p / "scripts"
+        if zips or (scripts / "kanzashi_run.py").is_file():
+            addon = zips[-1] if zips else None
+            ver = addon.stem.rsplit("-", 1)[-1] if addon else None
+            return {
+                "found": True,
+                "path": str(p.resolve()),
+                "version": ver,
+                "addon_zip": str(addon.resolve()) if addon else None,
+                "scripts": str(scripts.resolve()) if scripts.is_dir() else None,
+                "bundled": p.resolve() == (ROOT / "addons" / "kanzashi").resolve(),
+            }
+    return {"found": False, "path": None, "version": None, "addon_zip": None, "scripts": None, "bundled": False}
+
+
 # ---------------------------------------------------------------- 依頼の保存
 def write_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -718,6 +741,7 @@ def for_agent(req, with_plan=False):
     out["credits_used_infheart"] = req.get("credits_used_infheart") or 0
     out["credits_used_mcp"] = req.get("credits_used_mcp") or 0
     out["skills"] = detect_skills()
+    out["kanzashi"] = detect_kanzashi()
     out["workspace_root"] = str(workspace_root())
     out["external_auth"] = {
         "secrets_status": secrets_status(),

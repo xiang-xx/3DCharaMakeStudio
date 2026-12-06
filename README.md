@@ -15,7 +15,7 @@
 
 ## できること
 
-- **これ 1 つで全部そろう**：[3DCharaMakeSkills-Lida](https://github.com/Lida-V/3DCharaMakeSkills-Lida) 1.16.0 のスキル本体、ファイター参照モデル（VRM 1.0）、試し再生用のモーション 28 本と剣を同梱しています。ダウンロードしてすぐ、エージェント連携と 3D ビューまで使えます。
+- **これ 1 つで全部そろう**：[3DCharaMakeSkills-Lida](https://github.com/Lida-V/3DCharaMakeSkills-Lida) 1.16.0 のスキル本体、参照モデル 2 体（ファイター VRM 1.0、フェイシャルリグ付きのエリース Blend）、髪の毛束分けアドオン Kanzashi 0.4.2、試し再生用のモーション 28 本と剣を同梱しています。ダウンロードしてすぐ、エージェント連携と 3D ビューまで使えます。
 - **HTML ファイル 1 つで動く**：`3DCharaMakeStudio.html` をダブルクリックするだけで開けます。計画づくり・チェックリスト・依頼文の作成はインストール不要です。
 - **10 工程のステップガイド**：工程ごとに、やること・確認チェック・依頼文がそろっています。検品単位ごとに独立して進められます。
 - **エージェントへボタンで依頼**：ローカルブリッジ／MCP でつなぐと、「この工程をエージェントへ依頼する」ボタンから直接依頼でき、進み具合・検品画像・モデルがアプリに返ってきます。
@@ -65,7 +65,7 @@ MCP に対応していないエージェントでも、`python bridge/chara_brid
 | 計画づくり・チェックリスト・依頼文コピー | 新しめの Web ブラウザ |
 | エージェント連携（ブリッジ／MCP） | Python 3.9 以降（標準ライブラリのみ）と、Claude Code・Codex などのエージェント |
 | 画像・3D 生成・Blender での修正 | [Blender](https://www.blender.org/)、TripoMCP（3D）、[Tripo InfHeartOS](https://infheart.tripo3d.ai/en/index.html) アドオン（画像）、Tripo アカウントとクレジット |
-| 髪の毛束分け（任意） | [Kanzashi](https://github.com/Lida-V/Kanzashi)（Lida 作の Blender アドオン、別配布） |
+| 髪の毛束分け（任意） | [Kanzashi](https://github.com/Lida-V/Kanzashi) 0.4.2 を [addons/kanzashi/](addons/kanzashi/README.md) に同梱（Blender に入れるだけ） |
 
 ## 制作の 10 工程
 
@@ -97,6 +97,7 @@ MCP に対応していないエージェントでも、`python bridge/chara_brid
 - **モーション・ポーズ**：歩き・立ち・しぐさ・舞・跳び・剣舞・格闘と、決めポーズ 5 種（肩ごしに振り返る／しゃがんで両手を頬に／ピース／歩きかけて振り向く／猫の手にゃんにゃん）。足は接地中に床へ固定し、体格の違うモデルでも滑らないよう脚を解き直します。
 - **剣**：剣舞の「構え・正面斬り・袈裟斬り 二連・横薙ぎ・突き」は剣を持って再生します（両手持ちの間は左手も柄に添えます）。右上の「⚔ 剣」で、ほかのモーションでも持たせたり外したりできます。
 - **同梱のサンプル**：初めてブリッジを起動すると、同梱のファイター参照モデル（`Fighter-Reference-r1.vrm`、VRM 1.0）を作業フォルダ（`data/workspace/02_model_final/`）へ置くので、すぐに試せます。作業フォルダにモデルが 1 つでもあるときや、作業フォルダを自分で指定したときは置きません（モデル本体の再配布・改変販売は禁止。[MODEL-TERMS](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.md)）。
+- **エージェント用の参照モデル**：ファイター（VRM）に加えて、エリースの編集用 Blend（`skills/lida-avatar-workflow/assets/model-reference/elyse/Elyse-Reference-r1.blend`、Blender 5.3、骨 109・顔のシェイプキー 138・ドライバー 1,334）を同梱しています。エージェントが顔のリグや表情の作りを観察するための物で、3D ビューには出ません（[README](skills/lida-avatar-workflow/assets/model-reference/elyse/README.md)）。
 
 モーション 28 本と剣の形は [motions/](motions/README.md) に同梱しています（`data/settings.json` の `motion_library_dir` を書くと、そちらを優先）。**M で始まる 14 本は、取り出しに使ったツールの条件により非商用のみ**です（K・P・S の 14 本と剣は商用も可）。作り直しは `bridge/convert_motions.py`（元データ → JSON）・`bridge/pose_motions.py`（決めポーズ）・`bridge/sword_motions.py`（剣のモーションと形）です。
 
@@ -169,6 +170,8 @@ MCP に対応していないエージェントでも、`python bridge/chara_brid
 |---|---|
 | `skills/lida-avatar-workflow/`（3DCharaMakeSkills-Lida 1.16.0） | Skills の [LICENSE](skills/lida-avatar-workflow/LICENSE)（Lida Attribution License 1.0）。中の補助スクリプトの一部は GPL-3.0-or-later（[NOTICE](skills/lida-avatar-workflow/NOTICE.md)） |
 | ファイター参照モデル（`Fighter-Reference-r1.vrm`） | [モデル専用条件](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.md)。モデル本体の再配布・改変による販売は禁止 |
+| エリース参照モデル（`Elyse-Reference-r1.blend`） | [モデル専用条件](skills/lida-avatar-workflow/assets/model-reference/elyse/MODEL-TERMS.md)。モデル本体の再配布・改変による販売は禁止 |
+| `addons/kanzashi/`（Kanzashi 0.4.2） | **GPL-3.0**（[LICENSE](addons/kanzashi/scripts/LICENSE)）。本アプリの LICENSE は上乗せしない |
 | `motions/` の M で始まる 14 本 | **非商用のみ**（[motions/README.md](motions/README.md)） |
 
 ## 出典

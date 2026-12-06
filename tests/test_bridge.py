@@ -1008,6 +1008,21 @@ class TestStandaloneBundle(_IsolatedDataMixin, unittest.TestCase):
         for m in idx["motions"]:
             self.assertTrue((ROOT / "motions" / (m["id"] + ".json")).is_file(), m["id"])
         self.assertTrue((ROOT / "motions" / "PROP_sword.json").is_file())
+        self.assertTrue((sk / "assets" / "model-reference" / "elyse" / "Elyse-Reference-r1.blend").is_file())
+        kz = ROOT / "addons" / "kanzashi"
+        self.assertTrue(list(kz.glob("Kanzashi-addon-*.zip")))
+        self.assertTrue((kz / "scripts" / "kanzashi_run.py").is_file())
+        self.assertTrue((kz / "scripts" / "kanzashi_guard.py").is_file())
+        self.assertTrue((kz / "scripts" / "LICENSE").is_file())
+
+    def test_bundled_references_and_kanzashi_are_detected(self):
+        refs = chara_bridge.detect_skills()["reference_models"]
+        self.assertIn("Fighter-Reference-r1.vrm", refs)
+        self.assertIn("Elyse-Reference-r1.blend", refs)
+        kz = chara_bridge.detect_kanzashi()
+        self.assertTrue(kz["found"] and kz["bundled"])
+        self.assertEqual(kz["version"], "0.4.2")
+        self.assertTrue(Path(kz["addon_zip"]).is_file())
 
     def test_bundled_motions_are_found_without_settings(self):
         self.assertEqual(chara_bridge._workspace.find_motion_dir().resolve(), (ROOT / "motions").resolve())
