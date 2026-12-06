@@ -4264,7 +4264,7 @@ async function pollState() {
     const sb = document.getElementById("skillBadge");
     if (st.skills && st.skills.found) {
       sb.className = "badge ok";
-      sb.textContent = `スキル済（${st.skills.tools.length}本${st.skills.has_reference_vrm ? "・r35" : ""}）`;
+      sb.textContent = `スキル済（${st.skills.tools.length}本${st.skills.has_reference_vrm ? "・参照モデル" : ""}${st.skills.bundled ? "・同梱" : ""}）`;
     } else {
       sb.className = "badge warn";
       sb.textContent = "スキル未検出";

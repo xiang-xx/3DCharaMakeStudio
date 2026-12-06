@@ -13,6 +13,12 @@ These terms are based on Lida's "Lida Attribution License 1.0" (the LICENSE of 3
 
 These terms apply to the HTML, code, bridge, documents, diagrams, instructions, images, videos, and assets of the app "Lida3DCharaMakeStudio" that the author owns and supplies under these terms (the "App"). Subject to these terms, you may use, copy, modify, and redistribute the App for commercial or noncommercial purposes. Integration as described in Section 3-2, however, requires prior consultation and permission. A separately stated license takes precedence for the files to which it applies.
 
+Among the bundled items, the following terms take precedence:
+
+- Everything under `skills/` (3DCharaMakeSkills-Lida): the LICENSE and NOTICE in that folder, and GPL-3.0-or-later for the helper scripts
+- Reference models (such as `Fighter-Reference-r1.vrm`): the MODEL-TERMS in the same folder
+- Motions in `motions/` whose IDs start with M: non-commercial only (`motions/README.md`)
+
 ## 2. Production outputs
 
 If you only use the App to create a 3D model, image, video, or similar output, you do not need to credit Lida or the App on that output. Republishing or bundling the App itself is different from creating an output alone. Separate rights and conditions for assets, models, services, and other inputs continue to apply.

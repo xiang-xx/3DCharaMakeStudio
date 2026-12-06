@@ -17,6 +17,7 @@ Starting the app, the 10 steps and sending requests to an agent, hair fixes with
 
 ## Features
 
+- **Everything in one download**: bundles the skill from [3DCharaMakeSkills-Lida](https://github.com/Lida-V/3DCharaMakeSkills-Lida) 1.16.0, the Fighter reference model (VRM 1.0), and 28 motions plus a sword for preview playback. Agent connection and the 3D view work right after downloading.
 - **Runs from a single HTML file**: double-click `3DCharaMakeStudio.html`. Planning, checklists, and request text need no installation.
 - **A guide for all 10 steps**: each step has its tasks, inspection checklist, and request text. Steps can be worked on independently, one inspection unit at a time.
 - **Send requests with a button**: with the local bridge / MCP connected, the "send this step to the agent" button sends the request directly, and progress, inspection images, and models come back to the app.
@@ -97,9 +98,9 @@ The "🧊 3Dビュー（現在時点）" (3D view) tab lists `.glb` / `.vrm` fil
 - **Look at the camera**: "🧭 首をカメラへ" and "👁 視線をカメラへ" turn the neck, head, and eyes (on models with eye bones) toward the camera, also during motion playback.
 - **Motions and poses**: walk, stand, gestures, dance, jumps, sword dance, martial arts, and five signature poses. Feet are pinned to the floor during contact, and the legs are re-solved so they do not slide on models with different proportions.
 - **Sword**: the sword-dance clips (guard, vertical cut, double diagonal cut, horizontal sweep, thrust) play with a sword in hand, with the left hand on the hilt during two-handed grips. The "⚔ 剣" button at the top right adds or removes the sword in other motions.
-- **Default sample**: place the Fighter reference model (VRM 1.0) from `3DCharaMakeSkills-Lida` at `data/workspace/02_model_final/Fighter-Reference-r1.vrm` to try things right away (redistribution and sale of modified versions are prohibited; see [MODEL-TERMS](https://github.com/Lida-V/3DCharaMakeSkills-Lida/blob/main/model-reference/fighter/MODEL-TERMS.md)).
+- **Bundled sample**: the first time the bridge starts, it places the bundled Fighter reference model (`Fighter-Reference-r1.vrm`, VRM 1.0) in the workspace (`data/workspace/02_model_final/`) so you can try things right away. It does not do this when the workspace already has a model or when you set your own workspace (redistribution and sale of modified versions of the model are prohibited; see [MODEL-TERMS](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.en.md)).
 
-The motion library (`motion_library_dir`, by default the adjacent `モーションデータ/studio_motions`) and the sword shape (`PROP_sword.json`) are not included in this repository. They are rebuilt with `bridge/convert_motions.py` (source data → JSON), `bridge/pose_motions.py` (signature poses), and `bridge/sword_motions.py` (sword motions and shape).
+The 28 motions and the sword shape are bundled in [motions/](motions/README.md) (`motion_library_dir` in `data/settings.json` takes precedence if set). **The 14 motions whose IDs start with M are non-commercial only** because of the terms of the tools used to extract them (the 14 K/P/S motions and the sword may be used commercially). They are rebuilt with `bridge/convert_motions.py` (source data → JSON), `bridge/pose_motions.py` (signature poses), and `bridge/sword_motions.py` (sword motions and shape).
 
 ## Roles of image and 3D generation
 
@@ -121,13 +122,13 @@ The motion library (`motion_library_dir`, by default the adjacent `モーショ�
 
 ## Connection to 3DCharaMakeSkills-Lida
 
-At startup, the bridge looks for the `3DCharaMakeSkills-Lida` skill (`SKILL.md`) in this order (read-only):
+The skill from `3DCharaMakeSkills-Lida` 1.16.0 is bundled in `skills/lida-avatar-workflow/`, so nothing else needs to be downloaded (the bundled version is in `skills/SKILLS_VERSION`). At startup, the bridge looks for the skill (`SKILL.md`) in this order (read-only); to use a newer Skills release, put it in place 1 or 2:
 
 1. The folder given as `"skills_dir"` in `data/settings.json`
 2. The adjacent folder `../3DCharaMakeSkills-Lida/skills/lida-avatar-workflow`
-3. `./skills/lida-avatar-workflow` inside the app
+3. Bundled: `./skills/lida-avatar-workflow`
 
-If you keep it elsewhere, or want to set the Blender and workspace locations, create `data/settings.json`:
+Without settings, the workspace is the app's `data/workspace/` (if `01_design`, `02_model_final`, or `05_tripo` sits next to the app, that parent folder is used instead). To set the Skills, Blender, or workspace locations, create `data/settings.json`:
 
 ```json
 {
@@ -164,7 +165,13 @@ The terms of use for this app are in [LICENSE](LICENSE) (Lida3DCharaMakeStudio L
 | Redistribute it unmodified | Keep LICENSE and NOTICE |
 | Integrate it into other apps, web services, tools, plug-ins, skills, or products, or publish, distribute, or sell an app made by modifying or reusing it | **Consult the author and get permission first** (contact: [GitHub Issues](https://github.com/Lida-V/3DCharaMakeStudio/issues)). With permission, still credit the name, Lida, the URL, and your changes in a README or similar |
 
-These terms do not grant permission for character designs, 3D models, third-party assets, trademarks, and the like. Reference models and helper scripts that are not bundled follow their own terms (below).
+These terms do not grant permission for character designs, 3D models, third-party assets, trademarks, and the like. The following bundled items follow their own terms:
+
+| Bundled item | Terms |
+|---|---|
+| `skills/lida-avatar-workflow/` (3DCharaMakeSkills-Lida 1.16.0) | The Skills [LICENSE](skills/lida-avatar-workflow/LICENSE.en.md) (Lida Attribution License 1.0); some helper scripts inside are GPL-3.0-or-later ([NOTICE](skills/lida-avatar-workflow/NOTICE.en.md)) |
+| Fighter reference model (`Fighter-Reference-r1.vrm`) | [Model-specific terms](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.en.md); redistribution of the model itself and sale of modified versions are prohibited |
+| The 14 motions in `motions/` whose IDs start with M | **Non-commercial only** ([motions/README.md](motions/README.md)) |
 
 ## Credits
 

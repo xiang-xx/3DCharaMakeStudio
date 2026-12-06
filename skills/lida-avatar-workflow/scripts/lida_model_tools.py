@@ -1,0 +1,1078 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Lida
+"""Small Blender helpers for explicit meshes; no registration or import side effects.
+
+Run in Blender with ``--background --factory-startup --python THIS.py -- COMMAND``.
+audit/snapshot: --input MODEL.blend --objects MeshA MeshB [--rig Rig] --report NEW.json
+rig-audit: --input MODEL.blend --rig Rig [--objects MeshA MeshB]
+           [--human-bones MAP.json] --report NEW.json
+normalize-copy: same, with --rig Rig and --output-blend NEW.blend (both required).
+compare: --left OLD.json --right NEW.json --report DIFF.json; ordinary Python works.
+
+Python API functions return reports without writing files. Only normalization
+creates in-memory candidate objects. main() alone opens an explicitly named blend
+and writes reports/candidate files. It never saves the input or user preferences.
+Exit codes: 0 completed; 2 snapshot differences, unresolved normalization or rig findings;
+1 invalid input, I/O or execution error. Audit findings are observations, not an
+appearance grade. Boundary edges, UV repeats and empty keys can be intentional.
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+
+SNAPSHOT_SCHEMA = "lida.model-tools.snapshot.v1"
+REPORT_SCHEMA = "lida.model-tools.report.v1"
+HUMANOID_MAP_SCHEMA = "lida.model-tools.humanoid-map.v1"
+# VRMC_vrm 1.0 humanoid vocabulary and relationships, not a bone-name heuristic.
+# https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_vrm-1.0/humanoid.md
+HUMANOID_SPEC_VERSION = "1.0"
+HUMANOID_PARENTS = {
+    "hips": None, "spine": "hips", "chest": "spine", "upperChest": "chest",
+    "neck": "upperChest", "head": "neck", "leftEye": "head", "rightEye": "head", "jaw": "head",
+}
+HUMANOID_REQUIRED = {"hips", "spine", "head"}
+HUMANOID_NEEDS_PARENT = {"upperChest"}
+HUMANOID_CENTER_BONES = ("hips", "spine", "chest", "upperChest", "neck", "head")
+HUMANOID_LR_PAIRS = (
+    ("leftShoulder", "rightShoulder"),
+    ("leftUpperArm", "rightUpperArm"),
+    ("leftLowerArm", "rightLowerArm"),
+    ("leftHand", "rightHand"),
+    ("leftUpperLeg", "rightUpperLeg"),
+    ("leftLowerLeg", "rightLowerLeg"),
+    ("leftFoot", "rightFoot"),
+    ("leftToes", "rightToes"),
+)
+for _side in ("left", "right"):
+    HUMANOID_PARENTS.update({
+        _side + "UpperLeg": "hips", _side + "LowerLeg": _side + "UpperLeg",
+        _side + "Foot": _side + "LowerLeg", _side + "Toes": _side + "Foot",
+        _side + "Shoulder": "upperChest", _side + "UpperArm": _side + "Shoulder",
+        _side + "LowerArm": _side + "UpperArm", _side + "Hand": _side + "LowerArm",
+    })
+    HUMANOID_REQUIRED.update(_side + _part for _part in ("UpperLeg", "LowerLeg", "Foot", "UpperArm", "LowerArm", "Hand"))
+    for _finger in ("Thumb", "Index", "Middle", "Ring", "Little"):
+        _segments = ("Metacarpal", "Proximal", "Distal") if _finger == "Thumb" else ("Proximal", "Intermediate", "Distal")
+        _parent = _side + "Hand"
+        for _index, _segment in enumerate(_segments):
+            _name = _side + _finger + _segment
+            HUMANOID_PARENTS[_name] = _parent
+            if _index:
+                HUMANOID_NEEDS_PARENT.add(_name)
+            _parent = _name
+UNVERIFIED = [
+    "armature rest/pose matrices and parent transforms",
+    "drivers, constraints, Geometry Nodes and modifier configuration",
+    "material nodes, texture image content and external dependencies",
+    "non-deform/mask groups, vertex-group locks and shape playback settings in snapshots",
+    "evaluated geometry, animation, contacts and appearance",
+    "exported files and behavior in the target application",
+]
+
+
+def _bpy():
+    try:
+        import bpy
+    except ImportError as error:
+        raise RuntimeError("This command needs Blender Python; compare also works in ordinary Python") from error
+    return bpy
+
+
+def _finite_positive(value, name, allow_zero=False):
+    if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (not allow_zero and value == 0):
+        raise ValueError(name + " must be finite and " + ("nonnegative" if allow_zero else "positive"))
+
+
+def _meshes(objects):
+    objects = list(objects)
+    if not objects:
+        raise ValueError("Choose at least one explicit mesh")
+    names = set()
+    for obj in objects:
+        if obj is None or obj.type != "MESH":
+            raise ValueError("Every target must be a mesh")
+        if obj.mode != "OBJECT":
+            raise ValueError("Targets must be in Object Mode")
+        if obj.name in names:
+            raise ValueError("Duplicate target: " + obj.name)
+        names.add(obj.name)
+    return sorted(objects, key=lambda obj: obj.name)
+
+
+def _deform_names(armature):
+    if armature is None:
+        return None
+    if armature.type != "ARMATURE":
+        raise ValueError("The explicit rig must be an armature")
+    return {bone.name for bone in armature.data.bones if bone.use_deform}
+
+
+def _coordinates(items):
+    return [tuple(float(value) for value in item.co) for item in items]
+
+
+def _is_finite(values):
+    return all(math.isfinite(value) for value in values)
+
+
+def _stable(value):
+    """Keep non-finite values explicit while producing strict, deterministic JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return {"nonfinite": "NaN" if math.isnan(value) else "+Infinity" if value > 0 else "-Infinity"}
+    if isinstance(value, dict):
+        return {str(key): _stable(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_stable(item) for item in value]
+    return value
+
+
+def _hash(value):
+    encoded = json.dumps(_stable(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _file_hash(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _component(value, count):
+    return {"count": count, "sha256": _hash(value)}
+
+
+def _triangle_area(a, b, c):
+    ab = [b[index] - a[index] for index in range(3)]
+    ac = [c[index] - a[index] for index in range(3)]
+    cross = (ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0])
+    return math.sqrt(sum(value * value for value in cross)) * 0.5
+
+
+def _weight_rows(obj, names):
+    groups = {group.index: group.name for group in obj.vertex_groups}
+    return [sorted((groups[item.group], float(item.weight)) for item in vertex.groups
+                   if groups.get(item.group) in names) for vertex in obj.data.vertices]
+
+
+def _audit_weights(obj, names, tolerance, max_influences):
+    if names is None:
+        return {"status": "not_verified", "reason": "No explicit rig was supplied"}
+    problems = {key: [] for key in ("unweighted", "invalid_values", "not_normalized", "over_limit")}
+    maximum_error = 0.0
+    maximum_influences = 0
+    for index, row in enumerate(_weight_rows(obj, names)):
+        values = [value for _, value in row]
+        if any(not math.isfinite(value) or value < 0 or value > 1 for value in values):
+            problems["invalid_values"].append(index)
+            continue
+        positive = [value for value in values if value > 0]
+        count = len(positive)
+        maximum_influences = max(maximum_influences, count)
+        error = abs(sum(positive) - 1.0)
+        maximum_error = max(maximum_error, error)
+        if not positive:
+            problems["unweighted"].append(index)
+        elif error > tolerance:
+            problems["not_normalized"].append(index)
+        if count > max_influences:
+            problems["over_limit"].append(index)
+    return {"status": "inspected", "deform_bones_only": True,
+            "counts": {key: len(value) for key, value in problems.items()}, "indices": problems,
+            "max_sum_error": maximum_error, "max_influences_observed": maximum_influences,
+            "requested_influence_limit": max_influences, "sum_tolerance": tolerance}
+
+
+def audit_meshes(objects, armature=None, *, area_epsilon=1e-12, uv_epsilon=1e-12,
+                 weight_tolerance=1e-4, max_influences=4):
+    """Inspect base mesh data. Return observations, never an artistic pass/fail."""
+    objects = _meshes(objects)
+    names = _deform_names(armature)
+    for value, label in ((area_epsilon, "area_epsilon"), (uv_epsilon, "uv_epsilon"), (weight_tolerance, "weight_tolerance")):
+        _finite_positive(value, label, allow_zero=True)
+    if not isinstance(max_influences, int) or isinstance(max_influences, bool) or max_influences < 1:
+        raise ValueError("max_influences must be a positive integer")
+    results = {}
+    for obj in objects:
+        mesh = obj.data
+        coordinates = _coordinates(mesh.vertices)
+        bad_positions = [index for index, point in enumerate(coordinates) if not _is_finite(point)]
+        edge_uses = {}
+        duplicate_faces = []
+        seen_faces = set()
+        for polygon in mesh.polygons:
+            face = tuple(polygon.vertices)
+            key = tuple(sorted(face))
+            if key in seen_faces:
+                duplicate_faces.append(polygon.index)
+            seen_faces.add(key)
+            for a, b in zip(face, face[1:] + face[:1]):
+                edge = tuple(sorted((a, b)))
+                edge_uses[edge] = edge_uses.get(edge, 0) + 1
+        mesh.calc_loop_triangles()
+        degenerate = []
+        for triangle in mesh.loop_triangles:
+            points = [coordinates[index] for index in triangle.vertices]
+            if all(_is_finite(point) for point in points) and _triangle_area(*points) <= area_epsilon:
+                degenerate.append(triangle.index)
+        uv_results = {}
+        for layer in mesh.uv_layers:
+            uv = [tuple(float(value) for value in item.uv) for item in layer.data]
+            bad = [index for index, point in enumerate(uv) if not _is_finite(point)]
+            outside = [index for index, point in enumerate(uv) if _is_finite(point) and any(value < 0 or value > 1 for value in point)]
+            collapsed = []
+            for triangle in mesh.loop_triangles:
+                a, b, c = [uv[index] for index in triangle.loops]
+                if all(_is_finite(point) for point in (a, b, c)):
+                    area = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5
+                    if area <= uv_epsilon:
+                        collapsed.append(triangle.index)
+            uv_results[layer.name] = {"loops": len(uv), "nonfinite_loops": bad,
+                                      "outside_0_1_loops": outside, "degenerate_triangles": collapsed}
+        shape_results = []
+        keys = mesh.shape_keys
+        if keys:
+            key_blocks = list(keys.key_blocks)
+            for key in key_blocks:
+                points = _coordinates(key.data)
+                invalid = [index for index, point in enumerate(points) if not _is_finite(point)]
+                reference = key.relative_key
+                valid_reference = reference is not None and any(reference == item for item in key_blocks)
+                reference_points = _coordinates(reference.data) if valid_reference else []
+                valid_lengths = len(points) == len(coordinates) and len(reference_points) == len(points)
+                changes = None
+                maximum = None
+                if valid_lengths and not invalid and all(_is_finite(point) for point in reference_points):
+                    deltas = [math.dist(point, base) for point, base in zip(points, reference_points)]
+                    changes = sum(value > 1e-7 for value in deltas)
+                    maximum = max(deltas, default=0.0)
+                shape_results.append({"name": key.name, "is_basis": key == key_blocks[0],
+                                      "vertices": len(points), "vertex_count_matches": len(points) == len(coordinates),
+                                      "relative_key": reference.name if valid_reference else None,
+                                      "relative_key_valid": valid_reference, "nonfinite_vertices": invalid,
+                                      "changed_vertices": changes, "max_relative_delta": maximum,
+                                      "empty_relative_key": changes == 0 if changes is not None and key != key_blocks[0] and keys.use_relative else None})
+        boundary = sum(value == 1 for value in edge_uses.values())
+        branch = sum(value > 2 for value in edge_uses.values())
+        wire = sum(tuple(sorted(edge.vertices)) not in edge_uses for edge in mesh.edges)
+        results[obj.name] = {
+            "geometry": {"vertices": len(coordinates), "edges": len(mesh.edges), "faces": len(mesh.polygons),
+                         "triangles": len(mesh.loop_triangles), "nonfinite_vertices": bad_positions,
+                         "degenerate_triangles": degenerate, "duplicate_index_faces": duplicate_faces,
+                         "boundary_edges": boundary, "branch_edges": branch, "wire_edges": wire},
+            "uv_missing": not bool(mesh.uv_layers), "uv_layers": uv_results,
+            "weights": _audit_weights(obj, names, weight_tolerance, max_influences),
+            "shape_keys": shape_results, "shape_key_mode": "RELATIVE" if keys and keys.use_relative else "ABSOLUTE" if keys else None,
+        }
+    return {"schema": REPORT_SCHEMA, "command": "audit", "status": "inspected", "meshes": results,
+            "rig": armature.name if armature else None,
+            "tolerances": {"triangle_area_local_units_squared": area_epsilon, "uv_triangle_area": uv_epsilon},
+            "notes": ["Base meshes only; no automatic appearance grade.",
+                      "Boundary edges, UV ranges/repeats and empty keys can be intentional.",
+                      "Degenerate areas use local object coordinates; object scale is not applied.",
+                      "Duplicate faces mean the same vertex IDs, not spatially coincident separate vertices."],
+            "unverified": list(UNVERIFIED)}
+
+
+def _matrix_rows(matrix):
+    return [[float(value) for value in row] for row in matrix]
+
+
+def _validate_humanoid_map(mapping):
+    if (not isinstance(mapping, dict) or set(mapping) != {"schema", "spec_version", "human_bones"}
+            or mapping.get("schema") != HUMANOID_MAP_SCHEMA
+            or mapping.get("spec_version") != HUMANOID_SPEC_VERSION):
+        raise ValueError("Expected explicit " + HUMANOID_MAP_SCHEMA + " with spec_version 1.0")
+    names = mapping["human_bones"]
+    if (not isinstance(names, dict) or any(not isinstance(key, str) or key not in HUMANOID_PARENTS
+                                           or not isinstance(value, str) or not value.strip()
+                                           for key, value in names.items())):
+        raise ValueError("human_bones must map VRM 1.0 canonical identifiers to nonempty exact Blender bone names")
+    return dict(names)
+
+
+def _unit3(vector):
+    length = math.sqrt(sum(component * component for component in vector))
+    if not math.isfinite(length) or length <= 1e-12:
+        return None
+    return tuple(component / length for component in vector)
+
+
+def audit_bone_axes(rest_bones, human_bones, *, symmetry_axis="X",
+                    max_center_roll_skew_deg=10.0, max_pair_roll_asymmetry_deg=10.0):
+    """Check center-chain roll skew against the sagittal plane and L/R bone-roll mirror symmetry."""
+    if symmetry_axis not in ("X", "Y"):
+        raise ValueError("symmetry_axis must be 'X' or 'Y'")
+    _finite_positive(max_center_roll_skew_deg, "max_center_roll_skew_deg", allow_zero=True)
+    _finite_positive(max_pair_roll_asymmetry_deg, "max_pair_roll_asymmetry_deg", allow_zero=True)
+    sym_idx = 0 if symmetry_axis == "X" else 1
+    center_report = {}
+    pair_report = {}
+    axis_findings = []
+
+    def axes_of(bone_name):
+        info = rest_bones.get(bone_name)
+        if not info:
+            return None
+        mat = info.get("matrix_local")
+        if not mat or len(mat) < 3:
+            return None
+        x_ax = _unit3((float(mat[0][0]), float(mat[1][0]), float(mat[2][0])))
+        z_ax = _unit3((float(mat[0][2]), float(mat[1][2]), float(mat[2][2])))
+        if x_ax is None or z_ax is None:
+            return None
+        return x_ax, z_ax
+
+    for canonical in HUMANOID_CENTER_BONES:
+        bone_name = human_bones.get(canonical)
+        if not bone_name:
+            continue
+        axes = axes_of(bone_name)
+        if axes is None:
+            continue
+        x_ax, z_ax = axes
+        in_plane = min(abs(x_ax[sym_idx]), abs(z_ax[sym_idx]))
+        skew_deg = math.degrees(math.asin(min(1.0, max(0.0, in_plane))))
+        center_report[canonical] = {"bone": bone_name, "skew_deg": round(skew_deg, 2)}
+        if skew_deg > max_center_roll_skew_deg:
+            axis_findings.append({
+                "code": "center_bone_roll_skew",
+                "human_bone": canonical,
+                "bone": bone_name,
+                "skew_deg": round(skew_deg, 2),
+                "threshold_deg": max_center_roll_skew_deg,
+            })
+
+    def mirror_vec(vec):
+        return tuple(-val if idx == sym_idx else val for idx, val in enumerate(vec))
+
+    for left_key, right_key in HUMANOID_LR_PAIRS:
+        left_name = human_bones.get(left_key)
+        right_name = human_bones.get(right_key)
+        if not left_name or not right_name:
+            continue
+        left_axes = axes_of(left_name)
+        right_axes = axes_of(right_name)
+        if left_axes is None or right_axes is None:
+            continue
+        lx_m = mirror_vec(left_axes[0])
+        lz_m = mirror_vec(left_axes[1])
+        rx, rz = right_axes
+        x_dot = min(1.0, max(0.0, abs(sum(a * b for a, b in zip(lx_m, rx)))))
+        z_dot = min(1.0, max(0.0, abs(sum(a * b for a, b in zip(lz_m, rz)))))
+        x_asym = math.degrees(math.acos(x_dot))
+        z_asym = math.degrees(math.acos(z_dot))
+        asym_deg = max(x_asym, z_asym)
+        pair_key = f"{left_key}/{right_key}"
+        pair_report[pair_key] = {"bones": [left_name, right_name], "asymmetry_deg": round(asym_deg, 2)}
+        if asym_deg > max_pair_roll_asymmetry_deg:
+            axis_findings.append({
+                "code": "lr_bone_roll_asymmetry",
+                "pair": [left_key, right_key],
+                "bones": [left_name, right_name],
+                "asymmetry_deg": round(asym_deg, 2),
+                "threshold_deg": max_pair_roll_asymmetry_deg,
+            })
+
+    return {
+        "status": "inspected",
+        "symmetry_axis": symmetry_axis,
+        "max_center_roll_skew_deg": max_center_roll_skew_deg,
+        "max_pair_roll_asymmetry_deg": max_pair_roll_asymmetry_deg,
+        "center_bones": center_report,
+        "lr_pairs": pair_report,
+        "findings": axis_findings,
+    }
+
+
+def audit_grounding(rest_bones, human_bones=None, *, mesh_sole_z=None, floor_z=0.0,
+                    max_sole_offset=0.0015, max_sole_lr_diff=0.001, max_toe_pitch_deg=15.0):
+    """Check rest-pose toe bone pitch/floor-piercing and left/right sole Z grounding."""
+    if not isinstance(floor_z, (int, float)) or isinstance(floor_z, bool) or not math.isfinite(floor_z):
+        raise ValueError("floor_z must be finite")
+    _finite_positive(max_sole_offset, "max_sole_offset", allow_zero=True)
+    _finite_positive(max_sole_lr_diff, "max_sole_lr_diff", allow_zero=True)
+    _finite_positive(max_toe_pitch_deg, "max_toe_pitch_deg", allow_zero=True)
+
+    toe_report = {}
+    sole_report = {}
+    ground_findings = []
+
+    if human_bones is not None:
+        for key in ("leftToes", "rightToes"):
+            bone_name = human_bones.get(key)
+            if not bone_name:
+                continue
+            info = rest_bones.get(bone_name)
+            if not info:
+                continue
+            head = info.get("head_local")
+            tail = info.get("tail_local")
+            if not head or not tail or not _is_finite(list(head) + list(tail)):
+                continue
+            horiz = math.hypot(float(tail[0]) - float(head[0]), float(tail[1]) - float(head[1]))
+            dz = float(tail[2]) - float(head[2])
+            pitch_deg = 90.0 if horiz <= 1e-9 else math.degrees(math.atan2(abs(dz), horiz))
+            tail_z = float(tail[2])
+            toe_report[key] = {
+                "bone": bone_name,
+                "head_z": round(float(head[2]), 5),
+                "tail_z": round(tail_z, 5),
+                "pitch_deg": round(pitch_deg, 2),
+            }
+            if tail_z < floor_z - 1e-6:
+                ground_findings.append({
+                    "code": "toe_bone_below_floor",
+                    "human_bone": key,
+                    "bone": bone_name,
+                    "tail_z": round(tail_z, 5),
+                    "floor_z": floor_z,
+                })
+            if pitch_deg > max_toe_pitch_deg:
+                ground_findings.append({
+                    "code": "toe_bone_steep_pitch",
+                    "human_bone": key,
+                    "bone": bone_name,
+                    "pitch_deg": round(pitch_deg, 2),
+                    "threshold_deg": max_toe_pitch_deg,
+                })
+
+    if mesh_sole_z is not None:
+        l_min = mesh_sole_z.get("left_min_z")
+        r_min = mesh_sole_z.get("right_min_z")
+        for side, min_z in (("left", l_min), ("right", r_min)):
+            if min_z is None:
+                continue
+            val = float(min_z)
+            sole_report[f"{side}_min_z"] = round(val, 5)
+            if abs(val - floor_z) > max_sole_offset:
+                ground_findings.append({
+                    "code": "sole_grounding_offset",
+                    "side": side,
+                    "min_z": round(val, 5),
+                    "floor_z": floor_z,
+                    "threshold": max_sole_offset,
+                })
+        if l_min is not None and r_min is not None:
+            diff = abs(float(l_min) - float(r_min))
+            sole_report["lr_diff"] = round(diff, 5)
+            if diff > max_sole_lr_diff:
+                ground_findings.append({
+                    "code": "sole_lr_height_mismatch",
+                    "left_min_z": round(float(l_min), 5),
+                    "right_min_z": round(float(r_min), 5),
+                    "diff": round(diff, 5),
+                    "threshold": max_sole_lr_diff,
+                })
+
+    status = "inspected" if (toe_report or sole_report) else "not_verified"
+    return {
+        "status": status,
+        "floor_z": floor_z,
+        "max_sole_offset": max_sole_offset,
+        "max_sole_lr_diff": max_sole_lr_diff,
+        "max_toe_pitch_deg": max_toe_pitch_deg,
+        "toes": toe_report,
+        "soles": sole_report,
+        "findings": ground_findings,
+    }
+
+
+def audit_rig(armature, objects=(), human_bones=None, *, length_epsilon=1e-8,
+              weight_tolerance=1e-4, max_influences=4, symmetry_axis="X",
+              max_center_roll_skew_deg=10.0, max_pair_roll_asymmetry_deg=10.0,
+              floor_z=0.0, max_sole_offset=0.0015, max_sole_lr_diff=0.001,
+              max_toe_pitch_deg=15.0):
+    """Read explicit rest/pose data and references; never modify or grade appearance.
+
+    An optional versioned mapping is authored/reviewed against the actual model.
+    Names, bone counts and apparent left/right coordinates are never inferred.
+    Unmapped mask groups, unused deform bones and posed frames are observations.
+    """
+    if armature is None:
+        raise ValueError("Rig audit requires an explicit armature")
+    deform_names = _deform_names(armature)
+    if armature.mode != "OBJECT":
+        raise ValueError("Rig must be in Object Mode")
+    _finite_positive(length_epsilon, "length_epsilon", allow_zero=True)
+    _finite_positive(weight_tolerance, "weight_tolerance", allow_zero=True)
+    if not isinstance(max_influences, int) or isinstance(max_influences, bool) or max_influences < 1:
+        raise ValueError("max_influences must be a positive integer")
+    objects = _meshes(objects) if objects else []
+    bones = {bone.name: bone for bone in armature.data.bones}
+    findings = []
+
+    def finding(code, **details):
+        findings.append({"code": code, **details})
+
+    transforms = {}
+    for obj in [armature] + objects:
+        matrix = _matrix_rows(obj.matrix_world)
+        scale = [float(value) for value in obj.scale]
+        transforms[obj.name] = {"matrix_world": matrix, "local_scale": scale,
+                                "parent": obj.parent.name if obj.parent else None}
+        if not _is_finite([value for row in matrix for value in row] + scale):
+            finding("nonfinite_object_transform", object=obj.name)
+        elif any(value <= 0 for value in scale):
+            finding("nonpositive_object_scale", object=obj.name,
+                    note="Inspect reflection/collapse and export baking; this is not full VRM node validation")
+    if not bones:
+        finding("empty_armature")
+    rest_bones = {}
+    ancestor_names = {}
+    for name in sorted(bones):
+        bone = bones[name]
+        head = [float(value) for value in bone.head_local]
+        tail = [float(value) for value in bone.tail_local]
+        matrix = _matrix_rows(bone.matrix_local)
+        finite = _is_finite(head + tail + [value for row in matrix for value in row])
+        length = math.dist(head, tail) if finite else None
+        rest_bones[name] = {"parent": bone.parent.name if bone.parent else None,
+                            "use_deform": bool(bone.use_deform), "head_local": head,
+                            "tail_local": tail, "matrix_local": matrix, "length_local": length}
+        if not finite:
+            finding("nonfinite_rest_bone", bone=name)
+        elif length <= length_epsilon:
+            finding("short_or_zero_rest_bone", bone=name, length_local=length)
+        ancestors = []
+        visited = {name}
+        parent = bone.parent
+        while parent is not None:
+            if parent.name in visited or parent.name not in bones:
+                finding("invalid_bone_parent_chain", bone=name, parent=parent.name)
+                break
+            visited.add(parent.name)
+            ancestors.append(parent.name)
+            parent = parent.parent
+        ancestor_names[name] = ancestors
+    mapping_report = {"status": "not_verified", "reason": "No explicit humanoid mapping supplied"}
+    bone_axes_report = {"status": "not_verified", "reason": "No explicit humanoid mapping supplied"}
+    if human_bones is not None:
+        mapped = _validate_humanoid_map(human_bones)
+        missing_required = sorted(HUMANOID_REQUIRED - mapped.keys())
+        for name in missing_required:
+            finding("missing_required_humanoid_mapping", human_bone=name)
+        reverse = {}
+        for canonical, name in sorted(mapped.items()):
+            reverse.setdefault(name, []).append(canonical)
+            if name not in bones:
+                finding("mapped_bone_not_found", human_bone=canonical, bone=name)
+            if canonical in HUMANOID_NEEDS_PARENT and HUMANOID_PARENTS[canonical] not in mapped:
+                finding("missing_optional_bone_dependency", human_bone=canonical,
+                        required_parent=HUMANOID_PARENTS[canonical])
+        for name, canonical_names in sorted(reverse.items()):
+            if len(canonical_names) > 1:
+                finding("duplicate_humanoid_assignment", bone=name, human_bones=canonical_names)
+        hierarchy = []
+        for canonical, name in sorted(mapped.items()):
+            if name not in bones:
+                continue
+            expected = HUMANOID_PARENTS[canonical]
+            while expected is not None and expected not in mapped:
+                expected = HUMANOID_PARENTS[expected]
+            nearest = next((reverse[ancestor][0] for ancestor in ancestor_names[name] if ancestor in reverse), None)
+            hierarchy.append({"human_bone": canonical, "expected_mapped_parent": expected,
+                              "nearest_mapped_ancestor": nearest})
+            if nearest != expected:
+                finding("humanoid_hierarchy_mismatch", human_bone=canonical,
+                        expected_mapped_parent=expected, nearest_mapped_ancestor=nearest)
+        mapping_report = {"status": "inspected", "schema": HUMANOID_MAP_SCHEMA,
+                          "spec_version": HUMANOID_SPEC_VERSION, "human_bones": dict(sorted(mapped.items())),
+                          "required": sorted(HUMANOID_REQUIRED), "missing_required": missing_required,
+                          "optional_not_mapped": sorted(set(HUMANOID_PARENTS) - HUMANOID_REQUIRED - mapped.keys()),
+                          "hierarchy": hierarchy,
+                          "scope": "Blender rest-bone mapping only; not exported VRM/glTF validation"}
+        bone_axes_report = audit_bone_axes(
+            rest_bones, mapped, symmetry_axis=symmetry_axis,
+            max_center_roll_skew_deg=max_center_roll_skew_deg,
+            max_pair_roll_asymmetry_deg=max_pair_roll_asymmetry_deg,
+        )
+        findings.extend(bone_axes_report["findings"])
+    pose = {"pose_position": armature.data.pose_position, "nonidentity_basis_bones": [],
+            "active_action": bool(armature.animation_data and armature.animation_data.action),
+            "constraints_per_bone": {}}
+    for bone in sorted(armature.pose.bones, key=lambda item: item.name):
+        basis = _matrix_rows(bone.matrix_basis)
+        evaluated = _matrix_rows(bone.matrix)
+        if not _is_finite([value for matrix in (basis, evaluated) for row in matrix for value in row]):
+            finding("nonfinite_pose_bone", bone=bone.name)
+        if any(abs(value - (1.0 if row == col else 0.0)) > 1e-7
+               for row, values in enumerate(basis) for col, value in enumerate(values)):
+            pose["nonidentity_basis_bones"].append(bone.name)
+        if bone.constraints:
+            pose["constraints_per_bone"][bone.name] = len(bone.constraints)
+    sym_idx = 0 if symmetry_axis == "X" else 1
+    l_min_z = None
+    r_min_z = None
+    mesh_reports = {}
+    for obj in objects:
+        mw = obj.matrix_world
+        for v in obj.data.vertices:
+            pw = mw @ v.co
+            if pw.z < floor_z + 0.25:
+                if pw[sym_idx] > 0.01 and (l_min_z is None or pw.z < l_min_z):
+                    l_min_z = float(pw.z)
+                elif pw[sym_idx] < -0.01 and (r_min_z is None or pw.z < r_min_z):
+                    r_min_z = float(pw.z)
+        modifiers = [modifier for modifier in obj.modifiers if modifier.type == "ARMATURE"]
+        references = [{"modifier": modifier.name, "rig": modifier.object.name if modifier.object else None,
+                       "show_viewport": bool(modifier.show_viewport), "show_render": bool(modifier.show_render),
+                       "use_vertex_groups": bool(modifier.use_vertex_groups),
+                       "use_bone_envelopes": bool(modifier.use_bone_envelopes)} for modifier in modifiers]
+        if len(modifiers) != 1 or modifiers[0].object != armature:
+            finding("armature_modifier_reference_mismatch", object=obj.name,
+                    references=references, expected_rig=armature.name)
+        if any(modifier.object == armature and not modifier.use_vertex_groups for modifier in modifiers):
+            finding("vertex_group_deformation_disabled", object=obj.name,
+                    note="Envelope-based deformation needs its own declared review")
+        if obj.parent and obj.parent.type == "ARMATURE" and obj.parent != armature:
+            finding("armature_parent_reference_mismatch", object=obj.name, parent=obj.parent.name)
+        groups = {group.name for group in obj.vertex_groups}
+        weights = _audit_weights(obj, deform_names, weight_tolerance, max_influences)
+        for key, count in weights["counts"].items():
+            if count:
+                finding("deform_weights_" + key, object=obj.name, count=count)
+        mesh_reports[obj.name] = {"armature_modifiers": references, "weights": weights,
+                                 "groups_matching_deform_bones": sorted(groups & deform_names),
+                                 "deform_bones_without_group": sorted(deform_names - groups),
+                                 "groups_matching_nondeform_bones": sorted((groups & bones.keys()) - deform_names),
+                                 "groups_without_bone": sorted(groups - bones.keys()),
+                                 "notes": ["Groups without a bone may be intentional masks; unused bones need not have groups on every mesh."]}
+    mesh_sole_z = {"left_min_z": l_min_z, "right_min_z": r_min_z} if objects else None
+    grounding_report = audit_grounding(
+        rest_bones,
+        mapped if human_bones is not None else None,
+        mesh_sole_z=mesh_sole_z,
+        floor_z=floor_z,
+        max_sole_offset=max_sole_offset,
+        max_sole_lr_diff=max_sole_lr_diff,
+        max_toe_pitch_deg=max_toe_pitch_deg,
+    )
+    findings.extend(grounding_report["findings"])
+    return {"schema": REPORT_SCHEMA, "command": "rig-audit", "status": "findings" if findings else "inspected",
+            "rig": armature.name, "mechanical": {"finding_count": len(findings), "findings": findings},
+            "rest_bones": rest_bones, "bone_axes": bone_axes_report, "grounding": grounding_report,
+            "humanoid_mapping": mapping_report,
+            "object_transforms": transforms, "current_pose": pose, "meshes": mesh_reports,
+            "tolerances": {"bone_length_local_units": length_epsilon, "weight_sum": weight_tolerance,
+                           "requested_influence_limit": max_influences,
+                           "symmetry_axis": symmetry_axis,
+                           "max_center_roll_skew_deg": max_center_roll_skew_deg,
+                           "max_pair_roll_asymmetry_deg": max_pair_roll_asymmetry_deg,
+                           "floor_z": floor_z,
+                           "max_sole_offset": max_sole_offset,
+                           "max_sole_lr_diff": max_sole_lr_diff,
+                           "max_toe_pitch_deg": max_toe_pitch_deg},
+            "review": {"appearance": {"status": "not_verified", "required": "Reference-matched front/side/oblique images, proportions, silhouette and joint placement"},
+                       "motion": {"status": "not_verified", "required": "Neutral/intermediate/maximum/return and combined motions; inspect collapse, stretch and penetration"},
+                       "target_application": {"status": "not_verified", "required": "Export/reimport and playback in each intended application"}},
+            "notes": ["No bone count, naming convention, symmetry or left/right location is accepted as visual proof.",
+                      "Absent optional humanoid bones are not missing-required findings; extra helper bones are allowed.",
+                      "A nonidentity current pose is an observation, not proof of a bad rest pose. Nothing is reset or applied.",
+                      "Finding-free inspected fields are not completion, appearance, motion or full VRM conformance approval."],
+            "unverified": [
+                ("anatomical/visual rest pose and model-side left/right visual sign "
+                 "(center roll skew and L/R axis symmetry checked mechanically against symmetry_axis)")
+                if human_bones is not None
+                else "anatomical/visual rest pose, bone roll and model-side left/right assignment",
+                "constraint/driver/animation correctness, evaluated deformation and mesh contacts",
+                "mapped humanoid transform scale after export, VRM metadata and target limits",
+                "mesh deformation when no explicit meshes were supplied" if not objects else "mesh objects outside the explicit scope",
+            ]}
+
+
+def snapshot_meshes(objects, armature=None, *, source_path=None):
+    """Hash explicitly scoped base data. Importing this module never opens files."""
+    objects = _meshes(objects)
+    names = _deform_names(armature)
+    if source_path is None:
+        source_path = _bpy().data.filepath
+    if not source_path or not Path(source_path).is_file():
+        raise ValueError("Snapshot needs an existing source blend for its input SHA")
+    results = {}
+    for obj in objects:
+        mesh = obj.data
+        fields = {
+            "coordinates": _component(_coordinates(mesh.vertices), len(mesh.vertices)),
+            "topology": _component({"vertices": len(mesh.vertices),
+                                    "edges": [tuple(edge.vertices) for edge in mesh.edges],
+                                    "faces": [tuple(polygon.vertices) for polygon in mesh.polygons]}, len(mesh.polygons)),
+            "uv": {layer.name: _component([tuple(float(value) for value in item.uv) for item in layer.data], len(layer.data))
+                   for layer in mesh.uv_layers},
+            "weights": {"status": "not_verified", "reason": "No explicit rig was supplied"},
+            "shape_keys": {},
+            "material_slots": _component({"slots": [(slot.material.name if slot.material else None, slot.link) for slot in obj.material_slots],
+                                          "polygon_material_indices": [polygon.material_index for polygon in mesh.polygons]}, len(obj.material_slots)),
+        }
+        if names is not None:
+            fields["weights"] = {"status": "captured", "deform_bones": sorted(names),
+                                 **_component(_weight_rows(obj, names), len(mesh.vertices))}
+        if mesh.shape_keys:
+            if not mesh.shape_keys.use_relative:
+                raise ValueError("Absolute shape key playback is not supported by this snapshot: " + obj.name)
+            keys = list(mesh.shape_keys.key_blocks)
+            for key in keys:
+                points = _coordinates(key.data)
+                reference = key.relative_key
+                valid_reference = reference is not None and any(reference == item for item in keys)
+                base = _coordinates(reference.data) if valid_reference else []
+                if len(points) != len(mesh.vertices) or len(base) != len(points):
+                    raise ValueError("Shape key count/reference mismatch: " + obj.name + "/" + key.name)
+                deltas = [tuple(value - start for value, start in zip(point, initial)) for point, initial in zip(points, base)]
+                fields["shape_keys"][key.name] = {"relative_key": reference.name, "is_basis": key == keys[0],
+                                                   **_component({"coordinates": points, "relative_deltas": deltas}, len(points))}
+        results[obj.name] = fields
+    return {"schema": SNAPSHOT_SCHEMA, "source": {"name": Path(source_path).name, "sha256": _file_hash(source_path)},
+            "rig": armature.name if armature else None, "meshes": results,
+            "comparison": "Exact captured content, local coordinates and indexed connectivity; no rounding or name normalization.",
+            "notes": ["Source SHA identifies the input file, not proof that current in-memory data was saved to it.",
+                      "Material slots capture names/order/link mode and polygon assignments, not nodes or image content.",
+                      "Shape hashes include key coordinates and deltas against their declared relative key, including Basis coordinates.",
+                      "Shape values, mute flags and playback settings are not captured; absolute keys are refused.",
+                      "Mesh names, vertex order, face order and group names remain significant."],
+            "unverified": list(UNVERIFIED)}
+
+
+def _validate_snapshot(snapshot):
+    if not isinstance(snapshot, dict) or snapshot.get("schema") != SNAPSHOT_SCHEMA:
+        raise ValueError("Expected " + SNAPSHOT_SCHEMA)
+    if not isinstance(snapshot.get("meshes"), dict) or not snapshot["meshes"]:
+        raise ValueError("Snapshot needs explicitly scoped meshes")
+    source = snapshot.get("source", {})
+    def is_sha(value):
+        return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdefABCDEF" for character in value)
+
+    def component(value, extra=()):
+        return (isinstance(value, dict) and set(value) == {"count", "sha256"} | set(extra)
+                and isinstance(value.get("count"), int) and not isinstance(value["count"], bool)
+                and value["count"] >= 0 and is_sha(value.get("sha256")))
+
+    if not isinstance(source, dict) or not isinstance(source.get("name"), str) or not is_sha(source.get("sha256")):
+        raise ValueError("Snapshot source SHA is missing")
+    required = {"coordinates", "topology", "uv", "weights", "shape_keys", "material_slots"}
+    for name, fields in snapshot["meshes"].items():
+        if not isinstance(name, str) or not isinstance(fields, dict) or set(fields) != required:
+            raise ValueError("Unexpected or missing snapshot fields")
+        for field in ("coordinates", "topology", "material_slots"):
+            value = fields[field]
+            if not component(value):
+                raise ValueError("Invalid snapshot component: " + field)
+        if not isinstance(fields["uv"], dict) or not isinstance(fields["shape_keys"], dict) or not isinstance(fields["weights"], dict):
+            raise ValueError("Invalid snapshot collection")
+        if any(not isinstance(key, str) or not component(value) for key, value in fields["uv"].items()):
+            raise ValueError("Invalid UV snapshot component")
+        for key, value in fields["shape_keys"].items():
+            if (not isinstance(key, str) or not component(value, ("relative_key", "is_basis"))
+                    or not isinstance(value["relative_key"], str) or not isinstance(value["is_basis"], bool)
+                    or value["count"] != fields["coordinates"]["count"]):
+                raise ValueError("Invalid shape key snapshot component")
+        weights = fields["weights"]
+        if weights.get("status") == "captured":
+            bones = weights.get("deform_bones")
+            if (not component(weights, ("status", "deform_bones")) or not isinstance(bones, list)
+                    or not all(isinstance(bone, str) for bone in bones) or bones != sorted(set(bones))
+                    or weights["count"] != fields["coordinates"]["count"]):
+                raise ValueError("Invalid deform weight snapshot component")
+        elif weights.get("status") == "not_verified":
+            if set(weights) != {"status", "reason"} or not isinstance(weights["reason"], str):
+                raise ValueError("Invalid unverified weight snapshot component")
+        else:
+            raise ValueError("Unknown deform weight snapshot status")
+
+
+def compare_snapshots(left, right):
+    """Pure Python exact field comparison. Source-file hashes are provenance only."""
+    _validate_snapshot(left)
+    _validate_snapshot(right)
+    before, after = left["meshes"], right["meshes"]
+    differences = []
+    for name in sorted(set(before) | set(after)):
+        if name not in before or name not in after:
+            differences.append({"mesh": name, "field": "target", "change": "added" if name in after else "removed"})
+            continue
+        for field in sorted(before[name]):
+            if before[name][field] != after[name][field]:
+                differences.append({"mesh": name, "field": field, "before": before[name][field], "after": after[name][field]})
+    if left.get("rig") != right.get("rig"):
+        differences.append({"mesh": None, "field": "explicit_rig", "before": left.get("rig"), "after": right.get("rig")})
+    unverified = list(UNVERIFIED)
+    if any(fields["weights"].get("status") != "captured" for snapshot in (left, right) for fields in snapshot["meshes"].values()):
+        unverified.append("deform weights on meshes without an explicit rig")
+    return {"schema": REPORT_SCHEMA, "command": "compare", "status": "different" if differences else "equal_captured_fields",
+            "equal": not differences, "differences": differences,
+            "sources": [left["source"], right["source"]], "unverified": unverified,
+            "notes": ["Equal means only captured fields; not all Blender data or visual equivalence.",
+                      "Different input file SHA alone is not a mesh content difference."]}
+
+
+def normalize_weights_copy(objects, armature, *, weight_tolerance=1e-4):
+    """Return (candidate_objects, report); unresolved preflight creates no copies.
+
+    Preserve all non-deform groups and locked entries. Scale only already positive
+    unlocked deform entries into the remaining budget. Never invent a bone,
+    transfer weights, reduce influences or save a file.
+    """
+    objects = _meshes(objects)
+    if armature is None:
+        raise ValueError("Normalization requires an explicit rig")
+    names = _deform_names(armature)
+    _finite_positive(weight_tolerance, "weight_tolerance")
+    bpy = _bpy()
+    plans = []
+    unresolved = []
+    for obj in objects:
+        if not obj.is_editable or obj.library or obj.data.library:
+            raise ValueError("Normalization requires a local editable mesh: " + obj.name)
+        rigs = {modifier.object for modifier in obj.modifiers if modifier.type == "ARMATURE" and modifier.object}
+        if rigs != {armature}:
+            raise ValueError("Target must use exactly the explicit armature: " + obj.name)
+        groups = {group.index: group for group in obj.vertex_groups if group.name in names}
+        object_plan = []
+        for vertex in obj.data.vertices:
+            entries = [(entry.group, float(entry.weight)) for entry in vertex.groups if entry.group in groups]
+            reason = None
+            if any(not math.isfinite(value) or value < 0 or value > 1 for _, value in entries):
+                reason = "invalid_deform_weight"
+            elif sum(value for _, value in entries) <= 0:
+                reason = "unweighted"
+            locked = [(index, value) for index, value in entries if groups[index].lock_weight]
+            unlocked = [(index, value) for index, value in entries if not groups[index].lock_weight and value > 0]
+            locked_sum = sum(value for _, value in locked)
+            total = sum(value for _, value in unlocked)
+            if reason is None and locked_sum > 1.0 + 1e-7:
+                reason = "locked_sum_exceeds_one"
+            budget = max(0.0, 1.0 - locked_sum) if math.isfinite(locked_sum) else 0.0
+            if reason is None and total == 0 and budget > 1e-7:
+                reason = "locked_weights_leave_unfillable_budget"
+            if reason:
+                unresolved.append({"object": obj.name, "vertex": vertex.index, "reason": reason})
+            object_plan.append([(index, budget * value / total) for index, value in unlocked] if total > 0 else [])
+        plans.append((obj, object_plan))
+    report = {"schema": REPORT_SCHEMA, "command": "normalize-copy", "status": "unresolved" if unresolved else "candidate",
+              "unresolved": unresolved, "copies": [], "sum_tolerance": weight_tolerance,
+              "notes": ["Only unlocked deform weights are normalized; masks and locked entries are retained.",
+                        "No influence reduction, nearest-surface transfer or fallback assignment.",
+                        "Source objects and candidates both remain at their original positions/visibility; isolate the named candidate for comparison.",
+                        "Normalization is structural; motion and appearance need separate review."],
+              "unverified": list(UNVERIFIED)}
+    if unresolved:
+        return [], report
+    copies = []
+    try:
+        for source, plan in plans:
+            result = source.copy()
+            result.data = source.data.copy()
+            result.name = source.name + "_NormalizedCandidate"
+            (source.users_collection[0] if source.users_collection else bpy.context.collection).objects.link(result)
+            copies.append(result)
+            for vertex, entries in zip(result.data.vertices, plan):
+                for index, value in entries:
+                    result.vertex_groups[index].add([vertex.index], value, "REPLACE")
+            inspected = _audit_weights(result, names, weight_tolerance, 2**31 - 1)
+            if any(inspected["counts"][key] for key in ("unweighted", "invalid_values", "not_normalized")):
+                raise RuntimeError("Normalized candidate failed weight verification")
+            report["copies"].append({"source": source.name, "candidate": result.name, "weights": inspected})
+    except Exception:
+        for result in copies:
+            data = result.data
+            bpy.data.objects.remove(result, do_unlink=True)
+            if data.users == 0:
+                bpy.data.meshes.remove(data)
+        raise
+    return copies, report
+
+
+def _new_output(path):
+    path = Path(path).expanduser()
+    if path.exists() or path.is_symlink():
+        raise ValueError("Refusing to overwrite an existing output: " + path.name)
+    path = path.resolve()
+    if not path.parent.is_dir():
+        raise ValueError("Output parent directory must already exist")
+    return path
+
+
+def _write_report(path, report):
+    with Path(path).open("x", encoding="utf-8", newline="\n") as output:
+        json.dump(_stable(report), output, indent=2, ensure_ascii=False, allow_nan=False)
+        output.write("\n")
+
+
+def _unique_json_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key: " + key)
+        result[key] = value
+    return result
+
+
+def _save_candidate(path):
+    """Blender writes an owned temporary copy; final publication is exclusive."""
+    bpy = _bpy()
+    descriptor, temporary = tempfile.mkstemp(prefix=".lida-model-tools-", suffix=".blend", dir=path.parent)
+    os.close(descriptor)
+    temporary = Path(temporary)
+    temporary.unlink()
+    try:
+        result = bpy.ops.wm.save_as_mainfile(filepath=str(temporary), check_existing=False, copy=True)
+        if result != {"FINISHED"} or not temporary.is_file():
+            raise RuntimeError("Blender did not save a candidate")
+        with temporary.open("rb") as source, path.open("xb") as output:
+            shutil.copyfileobj(source, output)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for command in ("audit", "snapshot", "normalize-copy"):
+        sub = commands.add_parser(command)
+        sub.add_argument("--input", required=True, type=Path)
+        sub.add_argument("--objects", nargs="+", required=True)
+        sub.add_argument("--rig", required=command == "normalize-copy")
+        sub.add_argument("--report", required=True, type=Path)
+        if command == "normalize-copy":
+            sub.add_argument("--output-blend", required=True, type=Path)
+        if command == "audit":
+            sub.add_argument("--max-influences", type=int, default=4)
+    sub = commands.add_parser("rig-audit")
+    sub.add_argument("--input", required=True, type=Path)
+    sub.add_argument("--rig", required=True)
+    sub.add_argument("--objects", nargs="+", default=[])
+    sub.add_argument("--human-bones", type=Path)
+    sub.add_argument("--length-epsilon", type=float, default=1e-8)
+    sub.add_argument("--weight-tolerance", type=float, default=1e-4)
+    sub.add_argument("--max-influences", type=int, default=4)
+    sub.add_argument("--symmetry-axis", choices=("X", "Y"), default="X")
+    sub.add_argument("--max-center-roll-skew-deg", type=float, default=10.0)
+    sub.add_argument("--max-pair-roll-asymmetry-deg", type=float, default=10.0)
+    sub.add_argument("--floor-z", type=float, default=0.0)
+    sub.add_argument("--max-sole-offset", type=float, default=0.0015)
+    sub.add_argument("--max-sole-lr-diff", type=float, default=0.001)
+    sub.add_argument("--max-toe-pitch-deg", type=float, default=15.0)
+    sub.add_argument("--report", required=True, type=Path)
+    sub = commands.add_parser("compare")
+    sub.add_argument("--left", required=True, type=Path)
+    sub.add_argument("--right", required=True, type=Path)
+    sub.add_argument("--report", required=True, type=Path)
+    return parser
+
+
+def _safe_console():
+    """Names the console cannot encode are escaped instead of failing after the report is written."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+def main(argv=None):
+    _safe_console()
+    if argv is None:
+        argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    args = _parser().parse_args(argv)
+    report_path = None
+    try:
+        report_path = _new_output(args.report)
+        if args.command == "compare":
+            for path in (args.left, args.right):
+                if report_path == path.resolve():
+                    raise ValueError("Report must differ from input snapshots")
+            left = json.loads(args.left.read_text(encoding="utf-8"))
+            right = json.loads(args.right.read_text(encoding="utf-8"))
+            report = compare_snapshots(left, right)
+            code = 0 if report["equal"] else 2
+        else:
+            source = args.input.expanduser().resolve()
+            if not source.is_file() or source.suffix.lower() != ".blend":
+                raise ValueError("Input must be an existing .blend file")
+            if source == report_path:
+                raise ValueError("Report must differ from input")
+            human_bones = None
+            mapping_source = None
+            if args.command == "rig-audit" and args.human_bones is not None:
+                mapping_path = args.human_bones.expanduser().resolve()
+                human_bones = json.loads(mapping_path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_json_pairs)
+                _validate_humanoid_map(human_bones)
+                mapping_source = {"name": mapping_path.name, "sha256": _file_hash(mapping_path)}
+            output = None
+            if args.command == "normalize-copy":
+                output = _new_output(args.output_blend)
+                if output in (source, report_path) or output.suffix.lower() != ".blend":
+                    raise ValueError("Candidate must be a distinct new .blend path")
+            before_sha = _file_hash(source)
+            bpy = _bpy()
+            if not bpy.app.background:
+                raise ValueError("Run the CLI in a separate Blender background process; use API functions in an interactive session")
+            bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False, use_scripts=False)
+            objects = []
+            for name in args.objects:
+                obj = bpy.context.scene.objects.get(name)
+                if obj is None:
+                    raise ValueError("Target mesh not found: " + name)
+                objects.append(obj)
+            armature = bpy.context.scene.objects.get(args.rig) if args.rig else None
+            if args.rig and armature is None:
+                raise ValueError("Explicit rig not found: " + args.rig)
+            if args.command == "audit":
+                report = audit_meshes(objects, armature, max_influences=args.max_influences)
+                code = 0
+            elif args.command == "rig-audit":
+                report = audit_rig(
+                    armature, objects, human_bones, length_epsilon=args.length_epsilon,
+                    weight_tolerance=args.weight_tolerance, max_influences=args.max_influences,
+                    symmetry_axis=args.symmetry_axis,
+                    max_center_roll_skew_deg=args.max_center_roll_skew_deg,
+                    max_pair_roll_asymmetry_deg=args.max_pair_roll_asymmetry_deg,
+                    floor_z=args.floor_z,
+                    max_sole_offset=args.max_sole_offset,
+                    max_sole_lr_diff=args.max_sole_lr_diff,
+                    max_toe_pitch_deg=args.max_toe_pitch_deg,
+                )
+                code = 2 if report["mechanical"]["finding_count"] else 0
+                if mapping_source is not None:
+                    report["humanoid_mapping"]["source"] = mapping_source
+            elif args.command == "snapshot":
+                report = snapshot_meshes(objects, armature, source_path=source)
+                code = 0
+            else:
+                _, report = normalize_weights_copy(objects, armature)
+                code = 2 if report["unresolved"] else 0
+                if code == 0:
+                    _save_candidate(output)
+                    report["output"] = {"name": output.name, "sha256": _file_hash(output)}
+            after_sha = _file_hash(source)
+            if before_sha != after_sha:
+                raise RuntimeError("Input SHA changed during command")
+            report["input"] = {"name": source.name, "sha256": before_sha, "unchanged_after_command": True}
+        _write_report(report_path, report)
+        print(json.dumps({"command": args.command, "status": report["status"] if "status" in report else "captured",
+                          "report": report_path.name, "exit_code": code}, ensure_ascii=False))
+        return code
+    except Exception as error:
+        report = {"schema": REPORT_SCHEMA, "command": args.command, "status": "error",
+                  "error_type": type(error).__name__, "message": str(error)}
+        if report_path is not None and not report_path.exists():
+            try:
+                _write_report(report_path, report)
+            except OSError:
+                pass
+        print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

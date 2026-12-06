@@ -990,5 +990,62 @@ class TestAuditGatesAndRefactoring(_IsolatedDataMixin, unittest.TestCase):
         self.assertEqual(comp2["project_updated"]["checks"]["8"], [True] * 11)
 
 
+class TestStandaloneBundle(_IsolatedDataMixin, unittest.TestCase):
+    """The repository alone (no adjacent Skills, no motion library elsewhere) must work."""
+
+    def setUp(self):
+        self._isolate_data()
+        self._orig_root = chara_bridge.ROOT
+        self.addCleanup(lambda: setattr(chara_bridge, "ROOT", self._orig_root))
+
+    def test_repository_ships_skills_model_and_motions(self):
+        sk = ROOT / "skills" / "lida-avatar-workflow"
+        self.assertTrue((sk / "SKILL.md").is_file())
+        self.assertTrue(list((sk / "scripts").glob("lida_*.py")))
+        self.assertTrue((sk / "assets" / "model-reference" / "fighter" / "Fighter-Reference-r1.vrm").is_file())
+        idx = json.loads((ROOT / "motions" / "index.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(idx["motions"]), 28)
+        for m in idx["motions"]:
+            self.assertTrue((ROOT / "motions" / (m["id"] + ".json")).is_file(), m["id"])
+        self.assertTrue((ROOT / "motions" / "PROP_sword.json").is_file())
+
+    def test_bundled_motions_are_found_without_settings(self):
+        self.assertEqual(chara_bridge._workspace.find_motion_dir().resolve(), (ROOT / "motions").resolve())
+        self.assertGreaterEqual(len(chara_bridge.list_motions()["motions"]), 28)
+
+    def test_standalone_app_uses_bundled_skills_and_seeds_sample(self):
+        tmp = Path(self._tmpdir.name)
+        app = tmp / "Downloads" / "3DCharaMakeStudio"  # no adjacent Skills, no work folders next to it
+        sk = app / "skills" / "lida-avatar-workflow"
+        (sk / "scripts").mkdir(parents=True)
+        (sk / "SKILL.md").write_text("# skill", encoding="utf-8")
+        (sk / "scripts" / "lida_model_tools.py").write_text("", encoding="utf-8")
+        ref = sk / "assets" / "model-reference" / "fighter"
+        ref.mkdir(parents=True)
+        (ref / "Fighter-Reference-r1.vrm").write_bytes(b"glTF-dummy")
+        (tmp / "Downloads" / "other.vrm").write_bytes(b"not mine")
+        chara_bridge.ROOT = app
+
+        det = chara_bridge.detect_skills()
+        self.assertTrue(det["found"])
+        self.assertTrue(det["bundled"])
+        self.assertTrue(det["has_reference_vrm"])
+        self.assertEqual(chara_bridge.workspace_root().resolve(), (chara_bridge.DATA / "workspace").resolve())
+
+        self.assertEqual(chara_bridge._workspace.seed_sample_models(), ["Fighter-Reference-r1.vrm"])
+        self.assertEqual(chara_bridge._workspace.seed_sample_models(), [])  # only once
+        names = [m["name"] for m in chara_bridge.list_workspace_models()["models"]]
+        self.assertEqual(names, ["Fighter-Reference-r1.vrm"])  # the Downloads folder is not scanned
+
+    def test_neighbouring_work_folder_is_kept_and_not_seeded(self):
+        tmp = Path(self._tmpdir.name)
+        app = tmp / "chara" / "3DCharaMakeStudio"
+        app.mkdir(parents=True)
+        (tmp / "chara" / "02_model_final").mkdir()
+        chara_bridge.ROOT = app
+        self.assertEqual(chara_bridge.workspace_root().resolve(), (tmp / "chara").resolve())
+        self.assertEqual(chara_bridge._workspace.seed_sample_models(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

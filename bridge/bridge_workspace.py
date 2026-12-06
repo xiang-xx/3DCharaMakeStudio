@@ -52,12 +52,41 @@ MOTION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def workspace_root():
+    """作業フォルダ：設定 → 隣のフォルダが標準の作業フォルダならそこ → アプリの data/workspace。
+    アプリを単体で置いたとき（ダウンロードフォルダ等）に、親フォルダ全体を探しに行かないようにする。"""
     s = _CB._settings().get("workspace_dir")
     if s:
         return Path(s)
-    if (_CB.ROOT.parent / "3DCharaMakeSkills-Lida").is_dir():
-        return _CB.DATA / "workspace"
-    return _CB.ROOT.parent
+    parent = _CB.ROOT.parent
+    if not (parent / "3DCharaMakeSkills-Lida").is_dir():
+        if any((parent / top).is_dir() for top in ("01_design", "02_model_final", "05_tripo")):
+            return parent
+    return _CB.DATA / "workspace"
+
+
+SAMPLE_MODELS = (("fighter", "Fighter-Reference-r1.vrm"),)
+
+
+def seed_sample_models():
+    """同梱の参照モデルを、アプリ専用の作業フォルダ（data/workspace）が空のときだけ写す。
+    利用者が指定した作業フォルダや、隣の作業フォルダには書き込まない。"""
+    ws = workspace_root()
+    if ws.resolve() != (_CB.DATA / "workspace").resolve():
+        return []
+    dest_dir = ws / "02_model_final"
+    if dest_dir.is_dir() and any(p.suffix.lower() in _CB.MODEL_EXT for p in dest_dir.rglob("*")):
+        return []
+    skills = _CB.detect_skills()
+    if not skills.get("found"):
+        return []
+    copied = []
+    for folder, name in SAMPLE_MODELS:
+        src = Path(skills["path"]) / "assets" / "model-reference" / folder / name
+        if src.is_file():
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest_dir / name)
+            copied.append(name)
+    return copied
 
 
 def init_workspace_folders(_body=None):

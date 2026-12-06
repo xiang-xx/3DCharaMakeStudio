@@ -17,14 +17,17 @@
 
 1. **制作補助スクリプト（Blender 用 `scripts/lida_*.py`）について**
    - `3DCharaMakeSkills-Lida` に含まれる Blender 用補助スクリプト群（`lida_model_tools.py`、`lida_accessory_fit.py`、`lida_accessory_fit_panel.py`、`lida_penetration_check.py`、`lida_vrm_check.py`、`lida_rigid_group_check.py`、`lida_shape_key_sweep.py`、`lida_evidence_manifest.py`、`lida_reference_check.py`、`lida_hand_rig.py`、`lida_joint_check.py`、`lida_spring_check.py` 等）は **GPL-3.0-or-later**（著作者：Lida）です。
-   - 本アプリはこれら GPL コードを直接同梱せず、隣接フォルダまたは `data/settings.json` で指定された `3DCharaMakeSkills-Lida` から検出・参照する構成です。該当スクリプトを利用・改変・再配布する場合は、元リポジトリ同梱の `LICENSE-GPL-3.0-or-later.txt` および各ファイルの条件に従ってください。GPL コードへ独自条件を上乗せしません。
+   - 本アプリは、単体で動くように `3DCharaMakeSkills-Lida` 1.16.0 のスキル本体を `skills/lida-avatar-workflow/` に**そのまま同梱**しています（著作者 Lida 自身による同梱）。同梱したスキルの文書・図解・手順は Skills の `LICENSE`（Lida Attribution License 1.0）、上記の補助スクリプトは同じフォルダの `scripts/LICENSE-GPL-3.0-or-later.txt` と各ファイルの条件に従います。GPL コードへ本アプリの LICENSE（組み込みの事前相談を含む）を上乗せしません。
+   - `data/settings.json` の `skills_dir` や隣接フォルダに別の版の Skills があれば、そちらを優先して読みます。
 
-2. **参照モデル（チャイナ和服新キャラ r35・ファイター r1 等）について**
-   - 本アプリのリポジトリには参照モデル本体（`ChinaWafuku-Reference-r35.vrm`、`Fighter-Reference-r1.vrm` 等）を含めません。
-   - 動作確認用の既定サンプルとして、ローカルの `data/workspace/02_model_final/Fighter-Reference-r1.vrm`（git 管理対象外）に `3DCharaMakeSkills-Lida` のファイター参照モデル（VRM 1.0）を配置して 3D ビューアー上で参照できます。
-   - 参照モデル本体には各モデル専用条件が適用され、モデル本体の再配布・改変による販売、およびモデルを含む一式 ZIP の利用者再配布は禁止されています。詳細は元リポジトリの各 `MODEL-TERMS.md` を確認してください。
-     - チャイナ和服新キャラ r35：https://github.com/Lida-V/3DCharaMakeSkills-Lida/blob/main/model-reference/china-wafuku/MODEL-TERMS.md
-     - ファイター r1（`Fighter-Reference-r1.vrm`）：https://github.com/Lida-V/3DCharaMakeSkills-Lida/blob/main/model-reference/fighter/MODEL-TERMS.md
+2. **参照モデル（ファイター r1）について**
+   - 動作確認用のサンプルとして、ファイター参照モデル本体 `skills/lida-avatar-workflow/assets/model-reference/fighter/Fighter-Reference-r1.vrm`（VRM 1.0）を同梱しています。ブリッジは初回起動時、作業フォルダ（`data/workspace/`）が空のときだけ、これを `02_model_final/` へ写します。
+   - 参照モデル本体には専用条件（同じフォルダの `MODEL-TERMS.md`）が適用され、本アプリの LICENSE の再配布許諾には含みません。モデル本体の再配布・改変による販売、およびモデルを含む一式 ZIP の利用者による再配布は禁止です。
+   - チャイナ和服新キャラ r35・エリースの参照モデルは同梱していません（必要なら `3DCharaMakeSkills-Lida` のリリースから取得）。
+
+2 の 2. **同梱モーション（`motions/`）について**
+   - K001〜K004（NVIDIA Kimodo で生成、モデルは NVIDIA Open Model License）、P001〜P005・S001〜S005・剣の形（本アプリ用に作成）は、本アプリの LICENSE に従います。
+   - **M で始まる 14 本は非商用のみ**です。生成動画から GVHMR（LICENSE は "educational, research and non-profit purposes only"）、または SAM 3D Body と MotionBricks（条件は未確認）で取り出したため、本アプリの LICENSE はこれらの商用利用を許可しません。詳細は `motions/README.md`。
 
 3. **シェーダーについて**
    - LidaAngelToon を別途利用・組み込む場合は、別途出典（LidaAngelToon / Lida / https://github.com/Lida-V/LidaAngelToon）と適用ライセンスを引き継いでください。本アプリの利用に LidaAngelToon は必須ではありません。

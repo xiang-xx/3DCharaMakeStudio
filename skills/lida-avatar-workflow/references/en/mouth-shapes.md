@@ -1,0 +1,100 @@
+# Mouth shape keys with a fixed jaw
+
+[日本語 / Japanese](../mouth-shapes.md)
+
+Use this procedure to preserve the face/jaw shape and create mouth shapes only around the mouth. If choosing jaw-driven motion, define its preservation conditions separately. See [expression meshes](expression-adjustment.md) for eyes/emotions and [adjustment methods](adjustment-methods.md) for displacement instructions.
+
+When the Basis, tongue, or lower-teeth position needs diagnosis, read [mouth-interior and expression feedback](generation-feedback.md). Check the neutral form and key dependencies while preserving the agreed fixed-jaw conditions.
+
+## Materials to prepare
+
+If mouth images are missing, put [expression sheets and individual images](expression-sheets.md) into the initial plan and make required mouth shapes from the same closed-mouth neutral face. Reuse good existing images, reference models, and keys.
+
+- Accepted closed-mouth neutral face and あ・い・う・え・お (a, i, u, e, o) images made from it.
+- Front and oblique/side images that reveal lip projection.
+- Tripo reference models for closed mouth and each vowel. These are shape references, not finished animation.
+- Baseline mesh and a diagram marking jaw bone, jaw outline, and mouth edit region.
+- Positions and visibility conditions for teeth, tongue, and mouth interior, if present.
+
+## Procedure
+
+![Original schematic: move only the mouth region on one baseline mesh while fixing the jaw and excluded areas](../../assets/face-key-locality.png)
+
+Use each Tripo model as a shape reference; do not transfer its vertex indices or whole-face delta. In the shared Japanese diagram, **blue** is the moving mouth region, **orange** the band fading displacement to zero, and **gray** the fixed boundary/jaw. Row count and mouth shapes are illustrative, not a finished production mesh. Specify affected and fixed regions separately for [eye/emotion keys](expression-adjustment.md) too.
+
+1. First check the neutral face's width, roundness, nose, and jaw.
+2. Align reference models to the same orientation/scale and compare mouth width, opening, and projection.
+3. Make mouth keys on one baseline face; do not replace the whole head with a reference.
+4. Limit changes to lips, corners, opening, and necessary inner-mouth areas.
+5. Smoothly weaken displacement outward, reaching zero at the boundary and beyond.
+6. Verify zero jaw-bone rotation/translation and zero displacement of jaw-outline and outside-mouth vertices.
+7. Compare individual keys, intermediate values, and combinations in **1:1 full-scale, uncropped macros** (front across all vowels, oblique, and 90° profile), then save/reopen.
+
+## Concrete adjustments
+
+- Parameterize width, vertical opening, and depth projection independently. A front view cannot establish depth.
+- Move lip rims and neighboring faces continuously instead of pulling mouth corners as isolated points: include auxiliary crease/bevel vertices and painted second-row corner tips in the parametric target curve so uncontrolled bevel points do not form a sawtooth rim or leave pink horizontal marks beside narrowed mouths (see the [mouth-rim smoothing and two-stage pocket schematic](../../assets/mouth-rim-smoothing.png)).
+- Avoid `sin(π/2·s)` width-narrowing profiles (whose zero slope at the corner locally compresses skin right outside the corner into vertical pinch creases) and $\sqrt{r}$ tip profiles (whose infinite slope creates sharp corner horns). Convolve a uniform linear width scale plus smooth outer decay with a Gaussian kernel, paired with $(1 - s^2)^p$ oval opening curves.
+- When fairing surrounding cheek and upper-chin skin, first-order Laplacian smoothing ($\Delta u = 0$, membrane interpolation) kinks gradients across the boundary curve and leaves tent-like creases on coarse meshes. Solve a cotangent-Laplacian thin-plate spline / biharmonic system ($(L^T L + \varepsilon L) u = 0$) driven by the **exact final rim displacement** after all corner adjustments so displacement decays with $C^1$ continuity.
+- **Smooth polygonal lip rims and verify separate upper/lower teeth meshes**: Applying binary lip shifts to a coarse mouth rim turns curved vowels into trapezoidal or polygonal mouths. Subdivide only the mouth-rim neighborhood (e.g., two edge-midpoint passes preserving UVs and skin weights) paired with local Taubin smoothing, and restrict strict upper/lower lip splitting toward the center while tapering toward the mouth corners along a smooth bell-shaped curve (converging slope and opening to zero at the corners) for rounded U-shaped curves without boxy or diamond steps. When building separate arched upper/lower teeth meshes inside the cavity, avoid shallow front-only strips, short stubs, or overly deep, pinched arcs; build the base upper and lower teeth meshes themselves at a **full-arch width (reaching near the mouth corners along a gentle elliptical arch matching lip curvature) and full enough vertical height** so both dental arches stay continuous and clearly visible during wide openings, shouts, and oblique angles without trimming the base mesh small, tapering thickness and base-height toward rear molars inside cavity depth (placing lower teeth safely behind the measured chin-hollow surface right under the lower lip rather than relative to the lip tip alone), and verify across front, left/right 45° oblique, profile, and low-angle views: (1) complete concealment behind closed lips and chin in `Basis` (zero protrusion), (2) clear, un-truncated upper and lower dental arches on `aa`/`ih`/`ee`/open smile/wide openings (never looking empty or cut short), while achieving subtler normal speech peeks or `ou`/`oh` concealment via shape keys or dedicated teeth bone offsets rather than shrinking the base mesh—with zero cheek poke-through, (3) non-scripted `AVERAGE` drivers (never `SCRIPTED`) linking head shape keys to separate teeth, eyelash, and eyeball shape keys so Blender viewport edits stay synchronized, and (4) dilated UV seam painting (`1–3 px`) on tongue and rear cavity walls to eliminate vertical blue/gray seam lines (see the [five-pillar audit schematic](../../assets/eyelid-closure-audit.png)).
+- When unzipping painted corner grooves and building an inner pocket, follow actual UV seams and anatomical groove edges (removing orphaned `wire_edges` afterward) and build a **two-stage inner pocket**: a front lip-return band using the skin/lip material (inheriting loop UVs) plus a rear dark cavity wall. During openings, tuck the central first bevel behind the lip and retract the rear wall slightly wider than the open half-width at a shallow dome angle (sharing part of the lateral shift across the inner return row) to prevent both exposed corner crescents and two-tone toon vertical shade lines while maintaining clearance behind outer cheek skin.
+- **Remove painted mouth lines and let closed-mouth shading form the line**: In the same version where you cut the mouth open, repaint any mouth-seam line or corner stroke baked into the face texture (including leftover reddish-brown crease smudges along the lower-lip roll and outer corners) with nearby skin/lip color (see [partial texture touch-up](texture-touchup.md#3-paint-with-local-colors)). Do not split inner oral cavity colors from outer lips with a flat front-back (`Y`) cutoff alone, as backward-curving mouth corners get stained with dark cavity color; conversely, because the rear cavity wall also faces forward toward the camera (`-Y`), filtering solely by face normal drops the blue back wall. Guard only front-side warm skin/lip faces so they are isolated from cavity masking, dilation, and cross-boundary blurring (temporarily replacing cavity pixels with lip skin color in the blur source buffer), recover all inner cavity faces via a width-curved depth cutoff plus cool-hue checks, and verify both zero face-centroid dark stains on forward-facing outer lip faces and zero leftover blue cavity faces. Once painted lines are removed, shape a subtle closed-mouth lip-seam groove (shallow `+Y` indentation), slight upper-lip overhang step, and lip-return fold in `Basis` so that **3D shading (lighting, toon shadow, and inner darkness)** forms the closed mouth line, and audit/compare base-color-only renders (zero brown/blue smudges) against shaded/toon renders from front, oblique, and side views to confirm sufficient closed-mouth seam shadow contrast.
+- For a different face size, compare proportions to mouth half-width rather than copying millimeter values.
+- Extend the outer fade band far enough onto the chin, keep tongue drop scaled to the lower-lip opening so it rests near the cavity floor instead of floating, and avoid excessive backward lower-lip pullback so chin transitions stay natural (without leaking into cheeks, nose, eyes, or neck).
+- Inspect inner lips and boundaries with teeth/tongue. A correct opening outline can still contain intersecting inner faces.
+- If the target cannot be reached with a fixed jaw, show the difficult area in comparisons instead of silently loosening preservation conditions.
+
+## Combinations and pitfalls
+
+- Independently generated heads differ in vertex count/order, nose, jaw, etc.; do not transfer deltas by matching indices.
+- Confirm key 0 returns to the neutral face. Do not mix different neutral faces among vowels.
+- In addition to 25, 50, 75, and 100% opening, test vowel blends such as 50:50 and 70:30.
+- This production limited total vowel input to 1. Sums above 1 folded corners, so output used the same rule.
+- That rule is not universal; choose it for the actual keys and software's additive behavior.
+- First test whether existing mouth/smile keys provide an open-mouth smile. Add references only where needed.
+- When combining emotion presets with vowel lip-sync in VRM 1.0, set `overrideMouth = "blend"` on wide-open emotions (`happy`, `surprised`) to prevent double-opening, while keeping `overrideMouth = "none"` on closed-mouth emotions (`angry`, `sad`, `relaxed`). If closed frowns narrow mouth width, document lip-sync weight caps or override rules so stacking `100%` narrow vowels (`ou`, `oh`) does not over-compress width.
+- A generated head may hold a coarse box inside the mouth (ceiling, floor, back wall) and lumps for teeth and tongue. A mouth pocket you build stays hidden behind the box's back wall. Render the open mouth color-coded by material, check that what you see is your own part, and remove the box and the tooth and tongue lumps. Generated teeth have chipped edges and stick forward, so do not show them; build the teeth you show (small fangs, for example) and move them with the upper lip (fixed to the head, their roots float when the lip rises).
+
+## Variation: local edge subdivision preserving UVs/lip lines with expression bones
+
+Use this optional procedure when you need wider openings or free-form performance beyond a fixed jaw while preserving existing mesh, UV, lip-line, and shape-key assets. Nearest-point projection from externally generated 3D vowel shapes tends to tear or shrink lip rims without fixing the side-view silhouette, and cutting out the mouth region for full concentric-quad retopology incurs high alignment cost against existing UVs, lip outlines, and shape keys. Instead, combine the following three non-destructive steps.
+
+1. **Two-stage local edge-midpoint subdivision (no topology replacement)**
+   - Symmetrically select spatial edges around the mouth (stage 1) and immediately adjacent to the lip rim (stage 2). To prevent T-junctions, triangulate quads bordering split edges along their shorter diagonal before inserting edge midpoints.
+   - Linearly interpolate coordinates, all shape keys, UVs, custom split normals, vertex groups (head/neck weights, outline masks, etc.), and inner-lip attributes for every new vertex. After rebuilding, reconnect drivers on other meshes (oral cavity, eyelashes, etc.) that reference face shape keys.
+   - Smoothly reclaim any neck-bone weight that leaked into the mouth area back onto the head bone to avoid asymmetric deformation.
+2. **Expression-bone rig and non-interfering weights**
+   - In the example setup, bones under the head bone were 1 jaw, 3 upper-lip (center/left/right), and 2 mouth-corner (left/right) bones (optionally 6 independent brow bones), and under the jaw bone were 3 lower-lip (center/left/right) and 1 tongue bone (adjust bone counts to fit the production).
+   - **Non-adhesion separation of upper and lower lips**: classify upper-lip vs. lower-lip vertices strictly from vertical displacement signs of open-mouth keys (such as `a`/`o`) and topological adjacency, then apply Laplacian weight smoothing strictly within each side so moving the upper lip produces zero pull on the lower lip.
+   - **UV-seam split prevention and sum preservation**: assign identical weights to colocated duplicate vertices (UV-seam clusters) and strictly preserve `head + sum(expression bones) == original head weight`. Fix expression weights to 0 along the neck seam and lower jaw boundary.
+   - **Inner-mouth (teeth/tongue) weight separation**: assign upper teeth = 100% head, lower teeth = 100% jaw, and tongue = root (blended head/jaw) to tip (primarily tongue bone) so inner-mouth parts follow as cohesive units rather than poking through lips or cheeks (avoid per-vertex transfer to separate shapes).
+3. **C² rim smoothing, rounded-mouth shaping, and opening role split**
+   - Keeping `Basis` unchanged, apply left-right mirror symmetrization and 1D volume-preserving Taubin smoothing to mouth shape-key displacements on the lip rim only, then harmonically diffuse the delta into surrounding skin to avoid cheek creases or overshoot.
+   - For rounded vowels (`u`, `o`, etc.), blend-project only the innermost boundary loop between face skin and oral-cavity material onto an ellipse and harmonically diffuse outward to remove D-shaped flattening or polygonal corners.
+   - Avoid elongating the face through excessive jaw rotation; combine modest jaw rotation with lower-lip sliding along the jaw for vertical openings (`a`, `o`, open smile). In strict 90° profile, maintain upper-lip lead (upper lip forward of lower lip) except in intentional poses such as a pout. When opening the mouth via shape keys as well, deform from the lower-lip tip through the chin tip under a **single continuous C² curve** (retracting the lower-lip edge cleanly along with `35–40%` downward chin follow-through) rather than clipping the falloff above the chin—eliminating stepped chin bulges in 90° profile and high-contrast raking-light clay views (see [split-seam weld & chin-profile diagram](../../assets/part-seam-weld-audit.png)).
+
+**Checks and cautions**
+
+- Verify: zero coordinate delta outside the subdivided zone; preserved UVs, lip lines, and rest faces; zero new non-manifold edges or T-junctions; zero weight difference within UV-seam clusters; zero neck-boundary shift under jaw rotation; zero lower-lip pull when moving the upper lip; reduced 2D lip-rim corner angles; **smooth rounded vowel arches/ellipses (`aa`, `ih`, `ou`, `ee`, `oh`, `surprised`) in 1:1 full-scale, uncropped front macros (zero flat horizontal boxy/trapezoidal lips or sharp corners, verified alongside 90° side-profile upper-lip lead and zero chin step)**; zero oral penetration across front, oblique, and 90° side views (including gray background); and pure-bone free acting with all shape keys at 0.
+- Forbid `SCRIPTED` drivers and use only safe built-in drivers. If view-correction keys exist, zero them during standard evaluation so raw 3D geometry defects are inspected first.
+- For full 4-layer non-destructive facial and hair rigs (master controls, hair sway, nose, 3-segment tongue, independent teeth), C² cheek-to-jaw weight smoothing, and normalized facial animation avoiding double-stacked mouth keys, see [non-destructive facial rig and facial animation (the Elyse example)](expression-adjustment.md#advanced-non-destructive-facial-rig-dedicated-bones-and-facial-animation-the-elyse-example) and the [facial rig & animation diagram](../../assets/facial-rig-animation.png).
+
+## Play the vowel transitions in the exported VRM
+
+1. Frame the whole face first. Keep camera, lighting and scale fixed and place neutral beside **ou** and **oh** at half and full strength. From the front compare cheek width and the nose-to-chin distance. From both three-quarter views check the near cheek and any hollow beside the lip corner. In profile follow the line from the lips to the chin. If the cheek pulls inward, mark the moving lip edge and the cheek to hold on the neutral mesh, then taper the displacement beyond the corner. Next compare close-ups of all five vowels from the front. If **ih** and **ee** look alike, compare the central opening height. For **ou** and **oh**, compare width and height separately. If a rounded mouth has pointed tips, follow both lip edges through each corner into the cheek. Panel 1 shows example front silhouettes in burgundy against a dashed horizontal guide. Check the lips and chin again from the side and at three quarters. [Vowel contours and playback diagram](../../assets/vowel-playback.png)
+2. Reopen the exported VRM. Drive its presets from neutral through **aa → ih → ou → ee → oh**, then back to neutral. Panel 2 shows the first transition with both vowels at 50%. Watch for floating teeth during the blend, folds at the corners and a gap after release. A Studio control marked “キー直読” drives the raw mesh targets directly. Check the VRM preset bindings when this label appears.
+3. If the face and both dental arches use separate morphs, replace the node names below with their exact names in the exported file. The report checks for an in-range target with a positive weight on each requested node for each vowel. For bone-driven teeth, specify only the nodes driven by morphs. Play the result to judge the shapes.
+
+```sh
+python scripts/lida_vrm_check.py check --input avatar.vrm --report mouth-check.json --mouth-node Face UpperTeeth LowerTeeth
+```
+
+## First request
+
+> Create mouth-only shape keys on the closed-mouth baseline from the vowel reference models. Do not rotate/translate the jaw bone. Preserve jaw outline, cheeks, nose, eyes, neck, and everything outside the mouth. Adjust lip rims, neighboring faces, and mouth interior continuously; state width, opening, depth, and fade range. Compare individual keys, intermediate values, vowel blends, and return after saving. State the input-sum rule. Repaint any baked mouth line with local skin/lip color in the same version, and compare base-color-only and shaded renders so the closed mouth line reads naturally through geometric shadow.
+
+## Verified scope
+
+The production demonstrated local mouth-key creation with jaw/outside-mouth fixation and checked the specified deformation conditions. This alone did not approve tooth roots, tongue, every expression combination, whole-body attachment, VRM, or in-game appearance. Fix the baseline-face version before making expressions. See [process dependencies](process-index.md) and [Lida-specific design](lida-design.md).
+
+The local-subdivision and expression-bone variation was verified on one separate anime-style humanoid production (Blender 5.3, rigged authoring data in both toon and standard PBR variants) through automated audits (topology, UVs, weights, and driver health) and visual inspection of multi-angle comparison sheets and motion videos. Final rendering and expression behavior in external viewers after VRM 1.0 export, general reuse on other base bodies or topologies (extreme low-poly or non-anime), and simultaneous use with VRM SpringBone physics were not verified.

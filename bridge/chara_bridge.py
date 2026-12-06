@@ -152,13 +152,16 @@ def detect_skills():
         if skill_md.is_file():
             scripts_dir = p / "scripts"
             tools = sorted(f.name for f in scripts_dir.glob("lida_*.py")) if scripts_dir.is_dir() else []
-            ref_vrm = p / "assets" / "model-reference" / "china-wafuku" / "ChinaWafuku-Reference-r35.vrm"
+            mref = p / "assets" / "model-reference"
+            refs = sorted(f.name for f in mref.glob("*/*") if f.suffix.lower() in (".vrm", ".blend")) if mref.is_dir() else []
             return {
                 "found": True,
                 "path": str(p.resolve()),
                 "skill_md": str(skill_md.resolve()),
                 "tools": tools,
-                "has_reference_vrm": ref_vrm.is_file(),
+                "has_reference_vrm": any(n.lower().endswith(".vrm") for n in refs),
+                "reference_models": refs,
+                "bundled": p.resolve() == (ROOT / "skills" / "lida-avatar-workflow").resolve(),
             }
     return {"found": False, "path": None, "skill_md": None, "tools": [], "has_reference_vrm": False}
 
@@ -1108,6 +1111,12 @@ def main():
         return run_wait(float(args[args.index("--timeout") + 1]) if "--timeout" in args else 0)
     if mode == "mcp":
         return run_mcp(port)
+    try:
+        seeded = _workspace.seed_sample_models()
+        if seeded:
+            print("同梱の参照モデルを作業フォルダへ置きました: %s" % ", ".join(seeded))
+    except OSError as e:
+        log("参照モデルを作業フォルダへ置けませんでした: %s" % e)
     srv = start_http(port)
     url = "http://127.0.0.1:%d/" % port
     if not srv and replace_old(port):

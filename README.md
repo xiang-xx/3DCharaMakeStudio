@@ -15,6 +15,7 @@
 
 ## できること
 
+- **これ 1 つで全部そろう**：[3DCharaMakeSkills-Lida](https://github.com/Lida-V/3DCharaMakeSkills-Lida) 1.16.0 のスキル本体、ファイター参照モデル（VRM 1.0）、試し再生用のモーション 28 本と剣を同梱しています。ダウンロードしてすぐ、エージェント連携と 3D ビューまで使えます。
 - **HTML ファイル 1 つで動く**：`3DCharaMakeStudio.html` をダブルクリックするだけで開けます。計画づくり・チェックリスト・依頼文の作成はインストール不要です。
 - **10 工程のステップガイド**：工程ごとに、やること・確認チェック・依頼文がそろっています。検品単位ごとに独立して進められます。
 - **エージェントへボタンで依頼**：ローカルブリッジ／MCP でつなぐと、「この工程をエージェントへ依頼する」ボタンから直接依頼でき、進み具合・検品画像・モデルがアプリに返ってきます。
@@ -95,9 +96,9 @@ MCP に対応していないエージェントでも、`python bridge/chara_brid
 - **カメラ目線**：「🧭 首をカメラへ」「👁 視線をカメラへ」で、首・頭と目（目のボーンがあるモデル）をカメラへ向けます。モーションの再生中も使えます。
 - **モーション・ポーズ**：歩き・立ち・しぐさ・舞・跳び・剣舞・格闘と、決めポーズ 5 種（肩ごしに振り返る／しゃがんで両手を頬に／ピース／歩きかけて振り向く／猫の手にゃんにゃん）。足は接地中に床へ固定し、体格の違うモデルでも滑らないよう脚を解き直します。
 - **剣**：剣舞の「構え・正面斬り・袈裟斬り 二連・横薙ぎ・突き」は剣を持って再生します（両手持ちの間は左手も柄に添えます）。右上の「⚔ 剣」で、ほかのモーションでも持たせたり外したりできます。
-- **既定サンプル**：`data/workspace/02_model_final/Fighter-Reference-r1.vrm` に `3DCharaMakeSkills-Lida` のファイター参照モデル（VRM 1.0）を置くと、すぐに試せます（再配布・改変販売は禁止。[MODEL-TERMS](https://github.com/Lida-V/3DCharaMakeSkills-Lida/blob/main/model-reference/fighter/MODEL-TERMS.md)）。
+- **同梱のサンプル**：初めてブリッジを起動すると、同梱のファイター参照モデル（`Fighter-Reference-r1.vrm`、VRM 1.0）を作業フォルダ（`data/workspace/02_model_final/`）へ置くので、すぐに試せます。作業フォルダにモデルが 1 つでもあるときや、作業フォルダを自分で指定したときは置きません（モデル本体の再配布・改変販売は禁止。[MODEL-TERMS](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.md)）。
 
-モーション集（`motion_library_dir`、既定は隣接の `モーションデータ/studio_motions`）と剣の形（`PROP_sword.json`）は本リポジトリに含みません。作り直しは `bridge/convert_motions.py`（元データ → JSON）・`bridge/pose_motions.py`（決めポーズ）・`bridge/sword_motions.py`（剣のモーションと形）です。
+モーション 28 本と剣の形は [motions/](motions/README.md) に同梱しています（`data/settings.json` の `motion_library_dir` を書くと、そちらを優先）。**M で始まる 14 本は、取り出しに使ったツールの条件により非商用のみ**です（K・P・S の 14 本と剣は商用も可）。作り直しは `bridge/convert_motions.py`（元データ → JSON）・`bridge/pose_motions.py`（決めポーズ）・`bridge/sword_motions.py`（剣のモーションと形）です。
 
 ## 画像・3D 生成の役割分担
 
@@ -119,13 +120,13 @@ MCP に対応していないエージェントでも、`python bridge/chara_brid
 
 ## 3DCharaMakeSkills-Lida との連携
 
-ブリッジは起動時に、次の順で `3DCharaMakeSkills-Lida` のスキル本体（`SKILL.md`）を探します（読み取りのみ）。
+`3DCharaMakeSkills-Lida` 1.16.0 のスキル本体を `skills/lida-avatar-workflow/` に同梱しているので、追加の取得は要りません（同梱した版は `skills/SKILLS_VERSION`）。ブリッジは起動時に、次の順でスキル本体（`SKILL.md`）を探します（読み取りのみ）。新しい版の Skills を使いたいときは、1 か 2 に置きます。
 
 1. `data/settings.json` の `"skills_dir"` に指定したフォルダ
 2. 隣接フォルダ：`../3DCharaMakeSkills-Lida/skills/lida-avatar-workflow`
-3. アプリ配下：`./skills/lida-avatar-workflow`
+3. 同梱：`./skills/lida-avatar-workflow`
 
-別の場所に置いている場合や、Blender・作業フォルダの場所を指定したい場合は、`data/settings.json` を作ります。
+作業フォルダは、設定がなければアプリの `data/workspace/` です（アプリの隣に `01_design`・`02_model_final`・`05_tripo` のどれかがあれば、その親フォルダを使います）。Skills・Blender・作業フォルダの場所を指定したいときは、`data/settings.json` を作ります。
 
 ```json
 {
@@ -162,7 +163,13 @@ MCP に対応していないエージェントでも、`python bridge/chara_brid
 | 改変せずに再配布する | LICENSE と NOTICE を保持 |
 | 他のアプリ・Web サービス・ツール・プラグイン・Skills・製品へ組み込む／改変・流用したアプリを公開・配布・販売する | **事前に相談して許可を得る**（相談先：[GitHub Issues](https://github.com/Lida-V/3DCharaMakeStudio/issues)）。許可後も README 等へ名称・Lida・URL・変更点を記載 |
 
-キャラクターデザイン・3D モデル・第三者の素材・商標などの利用許可は含みません。同梱しない参照モデルや補助スクリプトは、それぞれの条件に従います（下記）。
+キャラクターデザイン・3D モデル・第三者の素材・商標などの利用許可は含みません。同梱している物のうち、次はそれぞれの条件に従います。
+
+| 同梱物 | 条件 |
+|---|---|
+| `skills/lida-avatar-workflow/`（3DCharaMakeSkills-Lida 1.16.0） | Skills の [LICENSE](skills/lida-avatar-workflow/LICENSE)（Lida Attribution License 1.0）。中の補助スクリプトの一部は GPL-3.0-or-later（[NOTICE](skills/lida-avatar-workflow/NOTICE.md)） |
+| ファイター参照モデル（`Fighter-Reference-r1.vrm`） | [モデル専用条件](skills/lida-avatar-workflow/assets/model-reference/fighter/MODEL-TERMS.md)。モデル本体の再配布・改変による販売は禁止 |
+| `motions/` の M で始まる 14 本 | **非商用のみ**（[motions/README.md](motions/README.md)） |
 
 ## 出典
 
