@@ -2941,9 +2941,54 @@ function defaultState() {
 
 let state = defaultState();
 
+const SAFE_PREVIEW_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/i;
+function safeText(v, max) {
+  return typeof v === "string" ? v.slice(0, max || 400) : "";
+}
+function sanitizeRef(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+  const out = {
+    role: safeText(r.role, 40) || "目標・了承形",
+    part: safeText(r.part, 40) || "全身",
+    label: safeText(r.label, 200),
+    name: safeText(r.name, 300),
+    path: safeText(r.path, 1000),
+    source_rel: safeText(r.source_rel, 500),
+    auto: !!r.auto
+  };
+  if (typeof r.sha1 === "string" && /^[0-9a-f]{40}$/i.test(r.sha1)) out.sha1 = r.sha1.toLowerCase();
+  if (typeof r.preview === "string" && SAFE_PREVIEW_RE.test(r.preview)) out.preview = r.preview;
+  return out;
+}
+function sanitizeFolder(f) {
+  if (!f || typeof f !== "object" || Array.isArray(f)) return null;
+  const files = {};
+  if (f.files && typeof f.files === "object" && !Array.isArray(f.files)) {
+    Object.keys(f.files).slice(0, 40).forEach(k => {
+      const n = Number(f.files[k]);
+      if (Number.isFinite(n)) files[safeText(k, 20)] = Math.max(0, Math.floor(n));
+    });
+  }
+  return { label: safeText(f.label, 200), path: safeText(f.path, 1000), files };
+}
+function sanitizeLastModel(lm) {
+  if (!lm || typeof lm !== "object" || Array.isArray(lm)) return null;
+  const id = safeText(lm.id, 60);
+  const name = safeText(lm.name, 300);
+  const label = safeText(lm.label, 300) || name;
+  const url = (typeof lm.url === "string" && /^\/api\/[A-Za-z0-9_\-./?=&%~+]*$/.test(lm.url)) ? lm.url : "";
+  if (!url && !(id && name)) return null;
+  return { id, name, label, url };
+}
+
 function mergeState(parsed) {
   const base = defaultState();
   if (!parsed || typeof parsed !== "object") return base;
+  const clean = {};
+  Object.keys(parsed).forEach(k => {
+    if (k !== "__proto__" && k !== "constructor" && k !== "prototype") clean[k] = parsed[k];
+  });
+  parsed = clean;
   const next = Object.assign(base, parsed);
   if (!parsed.motion && parsed.usage) {
     next.motion = LEGACY_USAGE_TO_MOTION[parsed.usage] || base.motion;
@@ -3000,14 +3045,8 @@ function mergeState(parsed) {
       lightYaw: clampN(at.lightYaw, -180, 180, 35)
     };
   }
-  if (parsed.lastModel && typeof parsed.lastModel === "object" && (parsed.lastModel.url || (parsed.lastModel.id && parsed.lastModel.name))) {
-    next.lastModel = {
-      id: String(parsed.lastModel.id || ""),
-      name: String(parsed.lastModel.name || ""),
-      label: String(parsed.lastModel.label || parsed.lastModel.name || ""),
-      url: parsed.lastModel.url ? String(parsed.lastModel.url) : ""
-    };
-  }
+  const safeLastModel = sanitizeLastModel(parsed.lastModel);
+  if (safeLastModel) next.lastModel = safeLastModel;
   next.outputs = Array.isArray(parsed.outputs) && parsed.outputs.length ? parsed.outputs.slice() : base.outputs.slice();
   next.tripo = Object.assign(base.tripo, parsed.tripo || {});
   if (next.tripo.part === "全身（素体・衣装一式）") {
@@ -3023,9 +3062,9 @@ function mergeState(parsed) {
   next.manual = parsed.manual && typeof parsed.manual === "object"
     ? { steps: Object.assign({}, parsed.manual.steps || {}), diag: !!parsed.manual.diag, expr: !!parsed.manual.expr }
     : { steps: {}, diag: false, expr: false };
-  next.refs = Array.isArray(parsed.refs) ? parsed.refs.map(r => Object.assign({ role: "目標・了承形", part: "全身", label: "", path: "" }, r)) : [];
+  next.refs = Array.isArray(parsed.refs) ? parsed.refs.map(sanitizeRef).filter(Boolean).slice(0, 200) : [];
   next.dismissedRefHashes = Array.isArray(parsed.dismissedRefHashes) ? parsed.dismissedRefHashes.filter(h => typeof h === "string") : [];
-  next.folders = Array.isArray(parsed.folders) ? parsed.folders : [];
+  next.folders = Array.isArray(parsed.folders) ? parsed.folders.map(sanitizeFolder).filter(Boolean).slice(0, 50) : [];
   return next;
 }
 
@@ -3162,7 +3201,9 @@ async function loadServerProject() {
       setSaveBadge("ok", "☁ 自動保存済");
       if (state.lastModel && (state.lastModel.url || (state.lastModel.id && state.lastModel.name)) && viewer3D) {
         try {
-          const baseUrl = state.lastModel.url || `/api/file?id=${encodeURIComponent(state.lastModel.id)}&name=${encodeURIComponent(state.lastModel.name)}`;
+          const baseUrl = (state.lastModel.url && /^\/api\//.test(state.lastModel.url))
+            ? state.lastModel.url
+            : `/api/file?id=${encodeURIComponent(state.lastModel.id)}&name=${encodeURIComponent(state.lastModel.name)}`;
           const sep = baseUrl.includes("?") ? "&" : "?";
           const mr = await fetch(`${baseUrl}${sep}t=${encodeURIComponent(BRIDGE.token)}`);
           if (mr.ok) {
@@ -3981,8 +4022,9 @@ function renderLibrary() {
     const roleVal = r.role || "目標・了承形";
     const div = document.createElement("div");
     div.className = "libItem";
-    const thumb = r.preview
-      ? `<img src="${r.preview}" alt="">`
+    const previewSrc = (typeof r.preview === "string" && SAFE_PREVIEW_RE.test(r.preview)) ? r.preview : "";
+    const thumb = previewSrc
+      ? `<img src="${esc(previewSrc)}" alt="">`
       : (BRIDGE && r.name ? `<img src="/api/ref?name=${encodeURIComponent(r.name)}&t=${encodeURIComponent(BRIDGE.token)}" alt="">` : `<div class="ph">🖼️</div>`);
     const autoBadge = r.auto ? `<span class="badge info" style="font-size:10px;padding:1px 6px;margin-left:5px">🤖 自動登録</span>` : "";
     const subText = r.source_rel ? `${r.source_rel} (${r.path || ""})` : (r.path || "ブラウザ内プレビュー");
