@@ -3199,7 +3199,8 @@ async function loadServerProject() {
       try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
       renderAll();
       setSaveBadge("ok", "☁ 自動保存済");
-      if (state.lastModel && (state.lastModel.url || (state.lastModel.id && state.lastModel.name)) && viewer3D) {
+      // Stay lazy on the workflow tab: only fetch the saved model after 3D view is opened.
+      if (mainTab === "3d" && state.lastModel && (state.lastModel.url || (state.lastModel.id && state.lastModel.name)) && viewer3D) {
         try {
           const baseUrl = (state.lastModel.url && /^\/api\//.test(state.lastModel.url))
             ? state.lastModel.url
@@ -5131,7 +5132,8 @@ let viewerForceShown = false;
 function syncViewerVisibility() {
   const card = document.getElementById("viewerCard");
   if (!card) return;
-  const show = mainTab === "3d" || state.activeStep >= 4 || viewerForceShown;
+  const hasModel = !!lastLoadedModelUrl;
+  const show = mainTab === "3d" || (hasModel && (state.activeStep >= 4 || viewerForceShown));
   card.hidden = !show;
   if (show && viewer3D) {
     requestAnimationFrame(() => viewer3D.resize());
@@ -7755,10 +7757,31 @@ function createViewer3D() {
     ];
   }
 
+  // Idle the WebGL loop unless the preview is on screen and the 3D tab is active.
+  let lastVisible = false;
+  function viewerOnScreen() {
+    if (document.hidden) return false;
+    if (!cardEl || cardEl.hidden) return false;
+    if (!wrap || wrap.clientWidth < 4 || wrap.clientHeight < 4) return false;
+    return true;
+  }
+
   function render(now) {
-    const drawList = propVisible() ? meshes.concat([prop.mesh]) : meshes;
     requestAnimationFrame(render);
-    if (motionPlaying && activeMotion && sceneData && sceneData.bodyRig) {
+    const visible = viewerOnScreen();
+    if (!visible) {
+      lastVisible = false;
+      lastAnimTs = now || performance.now();
+      return;
+    }
+    if (!lastVisible) {
+      lastVisible = true;
+      dirty = true;
+      lastAnimTs = now || performance.now();
+    }
+    const live = mainTab === "3d";
+    const drawList = propVisible() ? meshes.concat([prop.mesh]) : meshes;
+    if (live && motionPlaying && activeMotion && sceneData && sceneData.bodyRig) {
       const ts = now || performance.now();
       const dt = lastAnimTs ? Math.min(0.1, Math.max(0, (ts - lastAnimTs) / 1000)) : 0;
       lastAnimTs = ts;
@@ -7771,7 +7794,7 @@ function createViewer3D() {
       lookDt = dt;
       updateCamEye();
       updateDeformation();
-    } else if (sceneData && sceneData.bodyRig && (lookMode.head || lookMode.eyes || !lookSettled) && (dirty || !lookSettled)) {
+    } else if (live && sceneData && sceneData.bodyRig && (lookMode.head || lookMode.eyes || !lookSettled) && (dirty || !lookSettled)) {
       const ts = now || performance.now();
       lookDt = lastAnimTs ? Math.min(0.1, Math.max(0, (ts - lastAnimTs) / 1000)) : 0.016;
       lastAnimTs = ts;
