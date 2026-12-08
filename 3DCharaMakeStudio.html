@@ -1211,6 +1211,18 @@ footer a:hover{text-decoration:underline}
   .stepPill.active,.actionRow button.go,.runningGlow::before,.confirmGlow,.confirmGlow::before{animation:none !important}
   .tilt3d{transform:none !important}
 }
+
+/* Eco mode: stop the GPU-heavy infinite glow/beam animations. */
+.perfBtn{flex:none;border:1px solid var(--glass-border);background:rgba(255,255,255,.66);color:var(--sub);font:inherit;font-size:11px;font-weight:800;line-height:1;padding:6px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+.perfBtn:hover{color:var(--ink)}
+.perfBtn.on{background:linear-gradient(135deg,#ffe08a,#ffb84d);color:#5c3200;border-color:rgba(235,152,26,.7);box-shadow:0 2px 8px rgba(235,152,26,.28)}
+body.perfMode .stepPill.active,
+body.perfMode .actionRow button.go,
+body.perfMode .runningGlow::before,
+body.perfMode .confirmGlow,
+body.perfMode .confirmGlow::before{animation:none !important}
+body.perfMode .confirmGlow{box-shadow:0 0 0 2px rgba(245,174,42,.88),0 12px 28px -8px rgba(235,146,24,.32),var(--glass-bevel) !important}
+body.perfMode .tilt3d{transform:none !important;transition:none !important}
 @media(max-width:1160px){
   header{flex-wrap:wrap}
   .stepRow{grid-template-columns:repeat(4, minmax(0, 1fr))}
@@ -1607,6 +1619,7 @@ html[lang="zh-CN"] header,html[lang="zh"] header{flex-wrap:wrap}
       <button type="button" data-lang="ja" title="日本語で表示">日本語</button>
       <button type="button" data-lang="zh" title="用中文显示">中文</button>
     </div>
+    <button id="perfBtn" class="perfBtn" type="button" data-no-i18n aria-pressed="false" title="省电模式 / Eco mode：关闭持续发光动画">⚡ Eco</button>
   </div>
 
   <section id="stepperSection" class="stepperWrap tilt3d" aria-label="制作の 10 工程">
@@ -8361,6 +8374,28 @@ function createViewer3D() {
 
   return { loadBuffer, setCamPreset, resetCamCenter, applyCamAngle, applyCamFocus, syncAngelUI, updateDeformation, loadMotionList, selectMotion, setLookAt, debugProbe, debugStep, debugCam, debugProp, debugGrip, resize: () => { resize(); dirty = true; } };
 }
+
+// Eco mode: default ON to keep the GPU/CPU calm; click the header button to allow animations.
+(function(){
+  var KEY = "lida_perf_mode";
+  var btn = document.getElementById("perfBtn");
+  function applyPerf(on){
+    document.body.classList.toggle("perfMode", !!on);
+    if (btn) {
+      btn.classList.toggle("on", !!on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.textContent = on ? "⚡ Eco ON" : "⚡ Eco";
+    }
+  }
+  var saved = null;
+  try { saved = localStorage.getItem(KEY); } catch(e) {}
+  applyPerf(saved === null ? true : saved === "1");
+  if (btn) btn.addEventListener("click", function(){
+    var on = !document.body.classList.contains("perfMode");
+    applyPerf(on);
+    try { localStorage.setItem(KEY, on ? "1" : "0"); } catch(e) {}
+  });
+})();
 
 loadLocal();
 bindEvents();
