@@ -47,9 +47,9 @@ def cloudflare(prompt, width, height, steps, seed, timeout):
         raise RuntimeError("cloudflare not configured")
     model = os.environ.get("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
     url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
+    # FLUX.1 [schnell] on Workers AI accepts only prompt/steps; seed/width/height
+    # are rejected by its input schema (HTTP 400).
     body = {"prompt": prompt, "steps": max(1, min(8, steps))}
-    if seed is not None:
-        body["seed"] = int(seed)
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode("utf-8"),

@@ -33,8 +33,11 @@ chmod 600 ~/.config/free-image/cloudflare.json
 Then:
 
 ```sh
-python3 tools/free_image.py --provider cloudflare --prompt "..." --out /tmp/cf.jpg
+python3 tools/free_image.py --provider cloudflare --prompt "..." --out /tmp/cf.jpg --steps 4
 ```
+
+Cloudflare FLUX.1 [schnell] accepts only `prompt` and `steps`; it outputs a
+1024×1024 JPEG. `--width` / `--height` / `--seed` apply to Pollinations only.
 
 Alternatively set `CF_ACCOUNT_ID` / `CF_API_TOKEN`.
 
